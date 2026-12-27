@@ -1,0 +1,40 @@
+{
+  "run": "example",
+  "scene": "card_reward",
+  "character": "IRONCLAD",
+  "act": 1,
+  "floor": 10,
+  "ascension": 7,
+  "player": {
+    "hp": 61,
+    "max_hp": 88,
+    "gold": 111
+  },
+  "relics": [
+    {"id": "Burning Blood","counter": -1}
+  ],
+  "deck": [
+    {"id": "Strike_R","name": "打击","type": "ATTACK","upgrades": 0,"can_upgrade": true},
+    {"id": "Strike_R","name": "打击","type": "ATTACK","upgrades": 0,"can_upgrade": true},
+    {"id": "Strike_R","name": "打击","type": "ATTACK","upgrades": 0,"can_upgrade": true},
+    {"id": "Strike_R","name": "打击","type": "ATTACK","upgrades": 0,"can_upgrade": true},
+    {"id": "Strike_R","name": "打击","type": "ATTACK","upgrades": 0,"can_upgrade": true},
+    {"id": "Defend_R","name": "防御","type": "SKILL","upgrades": 0,"can_upgrade": true},
+    {"id": "Defend_R","name": "防御","type": "SKILL","upgrades": 0,"can_upgrade": true},
+    {"id": "Defend_R","name": "防御","type": "SKILL","upgrades": 0,"can_upgrade": true},
+    {"id": "Defend_R","name": "防御","type": "SKILL","upgrades": 0,"can_upgrade": true},
+    {"id": "Bash","name": "痛击","type": "ATTACK","upgrades": 0,"can_upgrade": true},
+    {"id": "Inflame","name": "燃烧","type": "POWER","upgrades": 0,"can_upgrade": true},
+    {"id": "Spot Weakness","name": "观察弱点","type": "SKILL","upgrades": 0,"can_upgrade": true},
+    {"id": "Twin Strike","name": "双重打击","type": "ATTACK","upgrades": 0,"can_upgrade": true},
+    {"id": "Pummel","name": "连续拳","type": "ATTACK","upgrades": 0,"can_upgrade": true},
+    {"id": "Flame Barrier","name": "火焰屏障","type": "SKILL","upgrades": 0,"can_upgrade": true},
+    {"id": "True Grit","name": "坚毅","type": "SKILL","upgrades": 0,"can_upgrade": true}
+  ],
+  "options": [
+    {"kind": "card","label": "全身撞击","enabled": true,"id": "Body Slam","upgrades": 0},
+    {"kind": "card","label": "飞剑回旋镖","enabled": true,"id": "Sword Boomerang","upgrades": 0},
+    {"kind": "card","label": "燃烧契约","enabled": true,"id": "Burning Pact","upgrades": 0},
+    {"kind": "skip","label": "跳过","enabled": true}
+  ]
+}

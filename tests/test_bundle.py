@@ -33,7 +33,16 @@ def test_packaged_desktop_receives_java_snapshots(tmp_path, probe_command):
                 time.sleep(0.1)
             assert db.is_file() and ui.poll() is None
             time.sleep(1.5)
-            screens = ["neow", "map", "card_reward", "campfire", "shop", "event"]
+            screens = [
+                "neow",
+                "map",
+                "card_reward",
+                "campfire",
+                "shop",
+                "event",
+                "card_reward_v69",
+                "build_mix",
+            ]
             scenes = [ROOT / "examples" / (name + ".json") for name in screens]
             subprocess.run([*probe_command, *scenes], check=True, timeout=15)
             time.sleep(0.3)
@@ -43,12 +52,21 @@ def test_packaged_desktop_receives_java_snapshots(tmp_path, probe_command):
                 "SELECT version,advice FROM frames ORDER BY id"
             ).fetchall()
             connection.close()
-            assert [row[0] for row in rows] == [1, 3, 4, 5, 6, 7, 8, 9]
+            assert [row[0] for row in rows] == [1, 3, 4, 5, 6, 7, 8, 9, 10, 11]
             for _, advice in rows[:2]:
                 assert json.loads(advice)["candidates"][0]["outcome"]["won"]
             for name, (_, advice) in zip(screens, rows[2:], strict=True):
                 result = json.loads(advice)
-                assert result["scene"] == name
+                assert result["strategy"] == {"mode": "auto", "focus": None}
+                if name in {"card_reward_v69", "build_mix"}:
+                    assert result["scene"] == "card_reward"
+                    assert result["pick"] == 1 and not result["partial"]
+                    assert "短板" in result["build"]
+                    assert (
+                        exe.parent / "_internal/examples" / (name + ".json")
+                    ).is_file()
+                else:
+                    assert result["scene"] == name
                 assert result["options"][result["pick"]]["enabled"]
         finally:
             if ui.poll() is None:

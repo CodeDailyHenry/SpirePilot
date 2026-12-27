@@ -95,8 +95,40 @@ def test_card_duplicates_skip_and_unknown():
     ] * 2
     assert decide(raw).best.label == "跳过"
     raw["options"][0].update(id="Mystery")
-    assert decide(raw).best is None
-    assert "覆盖" in decide(raw).note
+    answer = decide(raw)
+    assert answer.best.label == "跳过"
+    assert "仅比较已知" in answer.note and "未评估" in answer.options[0].reason
+
+
+def test_v69_reward_explains_every_option_and_keeps_combat_separate(sample):
+    from spirepilot.model import parse_state
+
+    raw = scene("card_reward_v69")
+    advice = decide(raw)
+    assert advice.pick in (0, 1, 2)
+    assert [o.label for o in advice.options] == ["自燃", "火焰屏障", "双重打击", "跳过"]
+    for option, term in zip(
+        advice.options, ["生命", "格挡", "两段", "精简"], strict=True
+    ):
+        assert term in option.reason
+    for index in (0, 1):
+        assert "战斗模拟" in advice.options[index].reason
+        sample["hand"][0]["id"] = raw["options"][index]["id"]
+        with pytest.raises(Unsupported, match="手牌"):
+            parse_state(sample)
+    assert "战斗模拟" not in advice.options[2].reason
+
+
+def test_mixed_unknown_reward_never_moves_or_selects_unknown():
+    raw = scene("card_reward_v69")
+    raw["options"][1].update(id="NewModCard", label="陌生牌")
+    raw["options"][0]["enabled"] = False
+    answer = decide(raw)
+    assert answer.pick == 2 and "仅比较已知" in answer.note
+    assert answer.options[1].label == "陌生牌"
+    assert answer.options[1].enabled and "未评估" in answer.options[1].reason
+    raw["options"] = raw["options"][:2]
+    assert decide(raw).pick is None
 
 
 def test_shop_updates_and_honors_budget():

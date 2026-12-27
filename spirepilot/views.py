@@ -157,11 +157,11 @@ class RoutePreview(QWidget):
 class ChoicePane(QWidget):
     """The labels follow the game's order even when a later option is preferred."""
 
-    def __init__(self, raw, advice):
+    def __init__(self, raw, advice, recorded=None):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 4, 0)
-        layout.setSpacing(11)
+        layout.setSpacing(8)
         heading = row(layout)
         heading.addWidget(label(TITLES[advice.scene], "title"))
         heading.addStretch()
@@ -170,7 +170,7 @@ class ChoicePane(QWidget):
             label(f"铁甲战士   /   进阶 {raw['ascension']}   /   {where}", "muted")
         )
         p = raw["player"]
-        strip = box(layout, "panel", 10, 7, True)
+        strip = box(layout, "panel", 7, 7, True)
         for title, value, style in (
             ("生命", f"{p['hp']}/{p['max_hp']}", "coral"),
             ("金币", p["gold"], "amber"),
@@ -180,12 +180,25 @@ class ChoicePane(QWidget):
             strip.addWidget(label(title, style))
             strip.addWidget(label(value, "number"))
             strip.addStretch()
+        if recorded:
+            layout.addWidget(label(recorded, "muted", True))
+        profile = box(layout, "panel", 9, 4)
+        profile.addWidget(
+            label(
+                ("当前重算 · " if recorded else "") + advice.strategy.label,
+                "blue",
+                True,
+            )
+        )
+        profile.addWidget(label(advice.build, "", True))
         best = advice.best
-        hero = box(layout, "reco" if best else "warning", 14, 8)
+        hero = box(layout, "reco" if best else "warning", 12, 6)
         if best:
             hero.addWidget(
                 label(
-                    "建议下一步" if best.path else f"推荐选项   {advice.pick + 1:02d}",
+                    "建议下一步"
+                    if best.path
+                    else f"{advice.recommendation}   {advice.pick + 1:02d}",
                     "mint",
                 )
             )
@@ -195,7 +208,10 @@ class ChoicePane(QWidget):
                 hero.addWidget(label("  →  ".join(best.path), "muted", True))
         else:
             hero.addWidget(label("暂无可靠推荐", "amber"))
-        hero.addWidget(label(advice.note, "muted", True))
+        if advice.scene != "card_reward" or advice.partial or advice.tied or not best:
+            hero.addWidget(
+                label(advice.note, "amber" if advice.partial else "muted", True)
+            )
         if best and best.columns:
             panel = box(layout, "panel", 10, 5)
             panel.addWidget(
@@ -205,20 +221,20 @@ class ChoicePane(QWidget):
         layout.addWidget(
             label("可达路线" if advice.scene == "map" else "选项比较", "section")
         )
-        rows = box(layout, "panel", 12, 9)
+        rows = box(layout, "panel", 10, 6)
         for i, option in enumerate(advice.options):
             if i:
                 divider(rows)
             header = row(rows)
-            chosen = i == advice.pick
+            chosen = i == advice.pick or i in advice.tied
             header.addWidget(label(f"{i + 1:02d}", "mint" if chosen else "muted"))
             style = "mint" if chosen else ("white" if option.enabled else "muted")
             header.addWidget(label(option.label, style, True), 1)
             if chosen:
-                header.addWidget(label("首选", "tag"))
+                header.addWidget(label(advice.recommendation, "tag"))
             elif not option.enabled:
                 header.addWidget(label("不可选", "small"))
-            if not chosen:
+            if i != advice.pick:
                 rows.addWidget(label(option.reason, "muted", True))
                 if option.path:
                     rows.addWidget(label("  →  ".join(option.path), "muted", True))

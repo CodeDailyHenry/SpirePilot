@@ -1,10 +1,17 @@
 """Optional integration test. Uses compile-time jars only on a configured Steam PC."""
 
+import os
+import re
 import socket
 import subprocess
 import time
+import zipfile
+from pathlib import Path
+
+import pytest
 
 from spirepilot.combat import search
+from spirepilot.ironclad import RULES
 from spirepilot.model import parse_state
 from spirepilot.planning import NEOW
 from spirepilot.sync import ADDRESS, Feed
@@ -50,3 +57,28 @@ def test_installed_game_choice_fields_and_neow_types(java_probe):
 def test_route_choice_after_leaving_neow_and_combat(java_probe):
     output = subprocess.check_output([*java_probe, "--map"], timeout=10, text=True)
     assert output.splitlines() == ["COMPLETE"]
+
+
+def test_selection_ids_match_installed_ironclad_cards():
+    """Read public ID constants without initializing game classes or loading a save."""
+    javap = Path(os.environ.get("JAVA_HOME", "")) / "bin/javap.exe"
+    game = (
+        Path(os.environ.get("STEAMAPPS", "D:/steam/steamapps"))
+        / "common/SlayTheSpire/desktop-1.0.jar"
+    )
+    if not (javap.is_file() and game.is_file()):
+        pytest.skip("Needs the Steam game and JDK javap to check card IDs")
+    with zipfile.ZipFile(game) as jar:
+        classes = [
+            name[:-6].replace("/", ".")
+            for name in jar.namelist()
+            if name.startswith("com/megacrit/cardcrawl/cards/red/")
+            and name.endswith(".class")
+            and "$" not in name
+        ]
+    output = subprocess.check_output(
+        [javap, "-constants", "-classpath", game, *classes], timeout=30
+    )
+    ids = re.findall(rb'String ID = "([^"]+)";', output)
+    assert len(ids) == len(classes)
+    assert {cid.decode("ascii") for cid in ids} == set(RULES)

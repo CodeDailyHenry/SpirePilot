@@ -22,9 +22,10 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__, views
+from .builds import FOCUSES, MODES, Strategy
 from .combat import search
 from .model import Unsupported, parse_state
-from .planning import decide
+from .planning import decide, historical
 from .presentation import summary
 from .sync import ADDRESS, Feed
 from .views import box, label, row
@@ -36,6 +37,8 @@ SCENES = [
     ("鲸鱼开局  ·  四选一", "neow.json"),
     ("地图选路  ·  低血量分岔", "map.json"),
     ("卡牌奖励  ·  补充群攻", "card_reward.json"),
+    ("卡牌奖励  ·  第 1 层 v69", "card_reward_v69.json"),
+    ("构筑对比  ·  力量与烧牌", "build_mix.json"),
     ("篝火  ·  休息与锻造", "campfire.json"),
     ("商店  ·  购买与离开", "shop.json"),
     ("事件  ·  大鱼", "event.json"),
@@ -57,6 +60,9 @@ class Window(QWidget):
         self.calculating.timeout.connect(self.show_pending_board)
         self.error = ""
         self.mode = 0
+        self.live_run = None
+        # Separate controls for live play, sandbox examples and replay experiments.
+        self.strategies = [Strategy(), Strategy(), Strategy()]
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             self.sock.bind(address)
@@ -105,6 +111,23 @@ class Window(QWidget):
         self.picker = QComboBox()
         self.picker.currentIndexChanged.connect(self.refresh)
         root.addWidget(self.picker)
+        controls = row(root)
+        self.scope = label("", "section")
+        controls.addWidget(self.scope)
+        self.policy = QComboBox()
+        self.focus = QComboBox()
+        for widget, options, title in (
+            (self.policy, MODES, "构筑模式"),
+            (self.focus, FOCUSES, "目标流派"),
+        ):
+            widget.setAccessibleName(title)
+            for key, title in options.items():
+                widget.addItem(title, key)
+            widget.currentIndexChanged.connect(self.change_strategy)
+            controls.addWidget(widget, 1)
+        self.policy.setToolTip(
+            "智能构筑跟随牌组。偏好流派可建议转向。锁定流派保持目标。"
+        )
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -135,6 +158,7 @@ class Window(QWidget):
             self.scroll.setWidget(QWidget())
             self.scroll.verticalScrollBar().setValue(0)
         self.mode = index
+        self.show_strategy()
         self.picker.blockSignals(True)
         self.picker.clear()
         if index == 1:
@@ -148,6 +172,28 @@ class Window(QWidget):
                 )
         self.picker.setVisible(self.picker.count() > 0)
         self.picker.blockSignals(False)
+        self.refresh()
+
+    def show_strategy(self):
+        strategy = self.strategies[self.mode]
+        self.scope.setText(("本局策略", "示例策略", "重算策略")[self.mode])
+        active = self.mode != 0 or self.live_run is not None
+        self.policy.setEnabled(active)
+        self.focus.setEnabled(active and strategy.focus is not None)
+        self.focus.setPlaceholderText("跟随牌组")
+        for widget, value in (
+            (self.policy, strategy.mode),
+            (self.focus, strategy.focus),
+        ):
+            widget.blockSignals(True)
+            widget.setCurrentIndex(widget.findData(value) if value else -1)
+            widget.blockSignals(False)
+
+    def change_strategy(self):
+        mode = self.policy.currentData()
+        focus = None if mode == "auto" else self.focus.currentData() or "strength"
+        self.strategies[self.mode] = Strategy(mode, focus)
+        self.show_strategy()
         self.refresh()
 
     def cancel(self):
@@ -178,6 +224,7 @@ class Window(QWidget):
 
     def refresh(self):
         self.cancel()
+        recorded = None
         frame = self.feed.current if self.mode == 0 else None
         try:
             if self.mode == 0:
@@ -204,19 +251,20 @@ class Window(QWidget):
                 if not self.picker.count():
                     self.render(message="暂无回放，连接后自动保存稳定局面")
                     return
-                raw = self.history.read(self.picker.currentData())[0]
+                raw, saved = self.history.read(self.picker.currentData())
+                recorded = historical(saved)
         except (OSError, ValueError, sqlite3.Error) as error:
             self.render(message=f"无法读取局面 · {error}")
             return
         if isinstance(raw, dict) and raw.get("scene", "combat") != "combat":
             try:
-                advice = decide(raw)
+                advice = decide(raw, self.strategies[self.mode])
             except Unsupported as error:
                 self.render(message=f"暂停推荐 · {error}")
                 return
             if frame:
                 self.record(frame, advice)
-            self.scroll.setWidget(views.ChoicePane(raw, advice))
+            self.scroll.setWidget(views.ChoicePane(raw, advice, recorded))
             self.scroll.verticalScrollBar().setValue(0)
             self.info.setText(self.error or "按当前资源比较 · 仅供参考")
             return
@@ -256,6 +304,17 @@ class Window(QWidget):
                 if self.feed.receive(packet, now):
                     changed = True
                     if self.feed.accepts(self.feed.current):
+                        frame = self.feed.current
+                        run = frame.state.get("run")
+                        if (
+                            isinstance(run, str)
+                            and run
+                            and self.live_run != (frame.session, run)
+                        ):
+                            self.live_run = (frame.session, run)
+                            self.strategies[0] = Strategy()
+                            if self.mode == 0:
+                                self.show_strategy()
                         try:
                             self.history.save(self.feed.current)
                         except (sqlite3.Error, UnicodeError):

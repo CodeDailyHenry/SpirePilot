@@ -1,0 +1,320 @@
+"""Evaluate one visible deck. No run state, predictions or combat simulation."""
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+
+from .ironclad import RULES
+from .model import CARDS, _number, _text
+
+MODES = {"auto": "智能构筑", "prefer": "偏好流派", "lock": "锁定流派"}
+FOCUSES = {"strength": "力量", "exhaust": "烧牌", "block": "盾战"}
+THEMES = {
+    "strength": {"source", "multi", "scale", "amplify", "temp", "heal"},
+    "exhaust": {"burn", "payoff", "recover", "fuel"},
+    "block": {"store", "double", "convert", "guard"},
+}
+RELIC_ROLES = {
+    "Vajra": ("source", "金刚杵"),
+    "Shuriken": ("source", "手里剑"),
+    "Dead Branch": ("payoff", "枯木树枝"),
+    "Charon's Ashes": ("payoff", "卡戎之灰"),
+    "Calipers": ("store", "外卡钳"),
+}
+UNREMOVABLE = {"AscendersBane", "CurseOfTheBell", "Necronomicurse"}
+
+
+@dataclass(frozen=True)
+class Strategy:
+    mode: str = "auto"
+    focus: str | None = None
+
+    def __post_init__(self):
+        valid_focus = (
+            self.focus is None if self.mode == "auto" else self.focus in FOCUSES
+        )
+        if self.mode not in MODES or not valid_focus:
+            raise ValueError("无效的构筑模式或流派")
+
+    @property
+    def label(self):
+        return MODES[self.mode] + (" · " + FOCUSES[self.focus] if self.focus else "")
+
+
+def roles_of(cid, level):
+    roles = set(RULES[cid].roles.split())
+    if level and cid == "Limit Break":
+        roles.discard("once")
+    if level and cid == "Warcry":
+        roles.add("draw")
+    return roles
+
+
+def evidence(anchors, partners):
+    """Standalone signals score at most two. Three requires a complementary role."""
+    if not anchors or not partners:
+        return min(2, anchors * 2)
+    return 2 * min(2, anchors) + min(2, partners)
+
+
+@dataclass(frozen=True)
+class Target:
+    value: int
+    name: str
+    reason: str
+
+
+class Plan:
+    def __init__(self, deck, relics, hp, ratio, floor, strategy):
+        self.deck = deck
+        self.hp = hp
+        self.ratio = ratio
+        self.strategy = strategy
+        self.copies = Counter(c["id"] for c in deck)
+        self.names = defaultdict(list)
+        self.unknown = []
+        for c in deck:
+            cid = c["id"]
+            if cid not in RULES:
+                if c["type"] != "CURSE":
+                    self.unknown.append(c["name"])
+                continue
+            for role in roles_of(cid, c["upgrades"]):
+                self.names[role].append(RULES[cid].name)
+        for rid, (role, name) in RELIC_ROLES.items():
+            if rid in relics:
+                self.names[role].append(name)
+        if self.names["risk"]:
+            self.names["source"].extend(self.names["rupture"])
+        self.count = Counter({role: len(items) for role, items in self.names.items()})
+        n = self.count
+        if n["burn"]:
+            # Conditional draw/block counts only with an actual exhaust outlet.
+            n["draw"] += self.copies["Dark Embrace"]
+            n["defense"] += self.copies["Feel No Pain"]
+        # Corruption enables exhaust and triggers payoffs, but cannot count
+        # as both halves of a combo on its own.
+        triggers = n["burn"] - n["engine"] + n["once"] // 2
+        if n["payoff"]:
+            triggers += n["engine"]
+        # A second ordinary block card cannot by itself establish a block engine.
+        self.support = {
+            "strength": evidence(n["source"], n["multi"] + n["scale"] + n["amplify"]),
+            "exhaust": evidence(n["payoff"] + n["engine"], triggers),
+            "block": evidence(n["store"] + n["double"] + n["convert"], n["guard"]),
+        }
+        self.gaps = {}
+        for role, label, target in (
+            ("attack", "前期输出", 2),
+            ("defense", "防守", 2),
+            ("draw", "过牌", 1),
+            ("area", "群攻", 1),
+        ):
+            if n[role] < target:
+                self.gaps[role] = label
+        self.focus, self.pivot = self._direction(floor)
+
+    def _direction(self, floor):
+        preferred = self.strategy.focus
+        found = tuple(k for k, v in self.support.items() if v >= 3)
+        if self.strategy.mode == "auto":
+            return found, ""
+        if self.strategy.mode == "prefer" and found:
+            best = max(found, key=self.support.get)
+            gap = self.support[best] - self.support[preferred]
+            if gap >= 4 or (floor >= 7 and gap >= 2 and preferred not in found):
+                return (
+                    (best,),
+                    f"{FOCUSES[preferred]}组件不足，现有配合更适合转向{FOCUSES[best]}，保留原偏好。",
+                )
+        return (preferred,), ""
+
+    def components(self, *roles):
+        return "、".join(
+            dict.fromkeys(name for role in roles for name in self.names[role])
+        )
+
+    def summary(self):
+        groups = []
+        keep = False
+        for focus in self.focus:
+            names = self.components(
+                *{
+                    "strength": ("source", "multi", "scale", "amplify"),
+                    "exhaust": ("payoff", "burn", "fuel"),
+                    "block": ("store", "double", "convert", "guard"),
+                }[focus]
+            )
+            keep |= bool(names)
+            groups.append(f"{FOCUSES[focus]} · {names or '等待核心组件'}")
+        if not groups:
+            seeds = self.components("source", "payoff", "store", "multi", "burn")
+            groups.append("方向未定 · " + (seeds or "先补基础能力"))
+        missing = list(self.gaps.values())
+        if "strength" in self.focus and not self.count["source"]:
+            missing.append("力量来源")
+        if (self.count["payoff"] or "exhaust" in self.focus) and not self.count["burn"]:
+            missing.append("主动消耗")
+        if "block" in self.focus and not self.count["guard"]:
+            missing.append("大额格挡")
+        gaps = "、".join(missing) or "基础能力齐备，注意精简"
+        message = (
+            (self.pivot + "\n" if self.pivot else "")
+            + ("建议保留核心  " if keep else "核心  ")
+            + " / ".join(groups)
+            + "\n短板  "
+            + gaps
+        )
+        if self.unknown:
+            message += "。未评估牌组中的" + "、".join(dict.fromkeys(self.unknown))
+        return message
+
+    def _matches(self, roles):
+        return [f for f in self.focus if roles & THEMES[f]]
+
+    def _synergy(self, roles):
+        n = self.count
+        if roles & {"multi", "scale", "amplify", "heal"}:
+            if n["source"]:
+                gain = "多段攻击逐段受益" if "multi" in roles else "提高力量收益"
+                return 28, f"配合{self.components('source')}的力量，{gain}。"
+            if roles & {"scale", "amplify"}:
+                return -18, "缺少稳定力量来源，暂时难发挥。"
+        if roles & {"source", "temp"} and n["multi"] + n["scale"] + n["amplify"]:
+            return (
+                19,
+                f"力量可放大{self.components('multi', 'scale', 'amplify')}的收益。",
+            )
+        if "payoff" in roles:
+            if n["burn"] or n["once"] >= 2:
+                return 33, f"{self.components('burn', 'once')}能触发消耗收益。"
+            return -12, "主动消耗不足，单拿难以运转。"
+        if "recover" in roles and n["once"]:
+            return 18, f"可回收{self.components('once')}。"
+        if "burn" in roles or "once" in roles:
+            if n["payoff"]:
+                return (
+                    22 if "burn" in roles else 7
+                ), f"消耗能触发{self.components('payoff')}。"
+            if "burn" in roles and "engine" not in roles and n["debris"]:
+                return 9, "可处理状态牌，注意消耗目标。"
+        if "fuel" in roles and n["burn"]:
+            return 20, "可供烧牌组件消耗，返还能量。"
+        if roles & {"convert", "double"}:
+            if n["guard"] and (n["store"] or n["double"]):
+                return (
+                    37,
+                    f"配合{self.components('store', 'double', 'guard')}累积格挡。",
+                )
+            if n["guard"] >= 2:
+                return 13, "有大额格挡，但仍依赖同回合抽到。"
+            return -9, "缺少稳定的大额格挡，容易卡手。"
+        if "store" in roles and n["guard"]:
+            return 15, f"可保留{self.components('guard')}的剩余格挡。"
+        if "guard" in roles and n["store"] + n["convert"] + n["double"]:
+            return 12, f"为{self.components('store', 'convert', 'double')}提供格挡。"
+        if "status" in roles and n["debris"]:
+            return 15, "能利用牌组产生的状态牌。"
+        if "rupture" in roles and n["risk"]:
+            return 25, f"可由{self.components('risk')}的生命代价触发。"
+        return 0, ""
+
+    def reward(self, obj):
+        cid = _text(obj, "id")
+        level = _number(obj, "upgrades") if "upgrades" in obj else 0
+        rule = RULES.get(cid)
+        if not rule or (level > 1 and cid != "Searing Blow"):
+            return None
+        roles = roles_of(cid, level)
+        synergy, link = self._synergy(roles)
+        score = rule.value + synergy
+        reason = ("已升级。" if level else "") + rule.effect(level) + link
+        if level:
+            score += max(3, rule.smith // 10) + min(20, (level - 1) * 5)
+        matches = self._matches(roles)
+        if matches:
+            bonus = {"auto": 10, "prefer": 16, "lock": 22}
+            score += bonus[self.strategy.mode]
+            reason += "契合" + "、".join(FOCUSES[f] for f in matches) + "方向。"
+        needed = [role for role in self.gaps if role in roles]
+        if needed:
+            score += max(
+                {"area": 21, "attack": 12, "draw": 15, "defense": 14}[r] for r in needed
+            )
+            reason += "补足" + "、".join(self.gaps[r] for r in needed) + "。"
+        elif not matches and not link and roles & {"attack", "defense", "draw", "area"}:
+            score -= 16
+            reason += "同类功能已足，继续拿可能稀释核心。"
+        if self.strategy.mode == "lock" and not matches:
+            foreign = any(roles & theme for theme in THEMES.values())
+            if foreign and not ({"draw", "defense", "area"} & set(needed)):
+                score = min(score, 40)
+                reason += "偏离锁定方向，优先保留牌位。"
+        if "risk" in roles and (self.ratio < 0.45 or self.hp <= 6):
+            score = min(score - 26, 43)
+            reason += "当前生命偏低，代价过高。"
+        copies = self.copies[cid]
+        if copies:
+            score -= 18 * copies + 10 * max(0, copies - 1)
+            reason += f"已有 {copies} 张，重复拿会稀释其他组件。"
+        if cid not in CARDS:
+            reason += "暂未纳入战斗模拟。"
+        return score, reason
+
+    def skip(self):
+        if self.focus:
+            return 53, "保持牌组精简，避免稀释" + "、".join(
+                FOCUSES[f] for f in self.focus
+            ) + "方向的关键牌。"
+        return 50, "保持牌组精简，但会放弃本次补强机会。"
+
+    def target(self, kind, card):
+        cid, level = card["id"], card["upgrades"]
+        if kind != "upgrade" and card["type"] == "CURSE":
+            return 100, "优先清理诅咒，减少无效抽牌。"
+        if cid not in RULES:
+            return None
+        rule = RULES[cid]
+        roles = roles_of(cid, level)
+        matches = self._matches(roles)
+        focus = "、".join(FOCUSES[f] for f in matches)
+        needed = [label for role, label in self.gaps.items() if role in roles]
+        if kind == "upgrade":
+            score = rule.smith
+            reason = "升级后" + rule.effect(level + 1)
+            if matches:
+                score += 24
+                reason += f"强化{focus}核心。"
+            elif needed:
+                score += 8
+                reason += "补足" + "、".join(needed) + "。"
+            elif "starter" in roles and cid != "Bash":
+                reason += "基础牌提升有限。"
+            return score, reason
+        if matches:
+            return None, f"保留{focus}核心，永久移出会削弱现有配合。"
+        if cid == "Strike_R":
+            if self.copies["Perfected Strike"]:
+                return 45, "删打击会降低完美打击的伤害，谨慎精简。"
+            return 85 - 10 * level, "精简基础打击，提高关键牌上手率。"
+        if cid == "Defend_R":
+            if "defense" in self.gaps:
+                return 54, "仍缺防守，移除后要补格挡。"
+            return 72 - 10 * level, "已有其他防守，可精简基础牌。"
+        if needed:
+            return None, "优先保留，仍缺" + "、".join(needed) + "。"
+        if self.copies[cid] > 1:
+            return 46 - 5 * level, "已有同名牌，可减少重复功能。"
+        return 12 - 5 * level, "移除会损失现有功能，有基础牌时先考虑基础牌。"
+
+    def best_target(self, kind) -> Target | None:
+        choices = []
+        for card in self.deck:
+            if kind == "upgrade" and not card["can_upgrade"]:
+                continue
+            if kind != "upgrade" and card["id"] in UNREMOVABLE:
+                continue
+            result = self.target(kind, card)
+            if result and result[0] is not None:
+                order = (-result[0], card["id"], card["upgrades"], card["name"])
+                choices.append((order, Target(result[0], card["name"], result[1])))
+        return min(choices, key=lambda item: item[0])[1] if choices else None

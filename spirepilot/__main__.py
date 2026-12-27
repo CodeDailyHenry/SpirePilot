@@ -5,9 +5,10 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from .builds import FOCUSES, Strategy
 from .combat import search
 from .model import parse_state
-from .planning import TITLES, decide
+from .planning import TITLES, decide, historical
 from .presentation import line, outcome, reason, summary
 from .sync import History
 
@@ -16,13 +17,16 @@ DEFAULT_DB = (
 )
 
 
-def analyze(raw):
+def analyze(raw, strategy=Strategy()):
     if isinstance(raw, dict) and raw.get("scene", "combat") != "combat":
-        advice = decide(raw)
+        advice = decide(raw, strategy)
         print(TITLES[advice.scene], advice.note)
+        print(strategy.label, advice.build)
         for i, item in enumerate(advice.options):
             flag = (
-                "首选" if i == advice.pick else ("可选" if item.enabled else "不可选")
+                advice.recommendation
+                if i == advice.pick or i in advice.tied
+                else ("可选" if item.enabled else "不可选")
             )
             print(f"{i + 1}. {flag}  {item.label}  ·  {item.reason}")
             if item.path:
@@ -43,10 +47,20 @@ def main():
     mode.add_argument("--analyze", type=Path, help="在终端分析 JSON 局面")
     mode.add_argument("--list", action="store_true", help="列出最近的回放")
     mode.add_argument("--replay", type=int, help="在终端重新分析指定记录")
+    policy = parser.add_mutually_exclusive_group()
+    policy.add_argument("--prefer", choices=FOCUSES, help="分析时偏好流派")
+    policy.add_argument("--lock", choices=FOCUSES, help="分析时锁定流派")
     args = parser.parse_args()
+    strategy = Strategy()
+    if args.prefer or args.lock:
+        if args.analyze is None and args.replay is None:
+            parser.error("命令行策略仅用于 --analyze 或 --replay")
+        strategy = Strategy(
+            "prefer" if args.prefer else "lock", args.prefer or args.lock
+        )
     try:
         if args.analyze:
-            analyze(json.loads(args.analyze.read_text(encoding="utf-8-sig")))
+            analyze(json.loads(args.analyze.read_text(encoding="utf-8-sig")), strategy)
             return 0
         with History(args.db) as history:
             if args.list:
@@ -56,7 +70,11 @@ def main():
                     )
                 return 0
             if args.replay is not None:
-                analyze(history.read(args.replay)[0])
+                raw, saved = history.read(args.replay)
+                if isinstance(raw, dict) and raw.get("scene", "combat") != "combat":
+                    print(historical(saved))
+                    print("当前重算")
+                analyze(raw, strategy)
                 return 0
             from PySide6.QtWidgets import QApplication
             from .window import Window

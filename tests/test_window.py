@@ -261,3 +261,48 @@ def test_planning_examples_and_malformed_scene(window):
     send(window, 1, "ready", {"scene": "neow"})
     wait_for(window, "暂停推荐")
     assert "事件" not in content(window)
+
+
+def test_live_strategy_is_scoped_to_run_and_replay_is_read_only(window):
+    start = choice("neow")
+    send(window, 1, "ready", start)
+    wait_for(window, "最大生命值 +8")
+    assert window.policy.isEnabled()
+    window.policy.setCurrentText("锁定流派")
+    window.focus.setCurrentText("烧牌")
+    raw = choice("card_reward_v69")
+    raw["run"] = start["run"]
+    send(window, 2, "ready", raw)
+    wait_for(window, "火焰屏障")
+    assert "锁定流派 · 烧牌" in content(window)
+    before = window.history.read(2)[1]
+    assert before["strategy"] == {"mode": "lock", "focus": "exhaust"}
+    window.modes[1].click()
+    window.picker.setCurrentIndex(window.picker.findData("card_reward_v69.json"))
+    window.policy.setCurrentText("偏好流派")
+    window.focus.setCurrentText("盾战")
+    wait_for(window, "偏好流派 · 盾战")
+    window.modes[2].click()
+    wait_for(window, "当时 · 锁定流派 · 烧牌")
+    window.policy.setCurrentText("锁定流派")
+    window.focus.setCurrentText("力量")
+    wait_for(window, "锁定流派 · 力量")
+    assert window.history.read(2)[1] == before
+    window.modes[0].click()
+    wait_for(window, "锁定流派 · 烧牌")
+    window.focus.setCurrentText("力量")
+    wait_for(window, "双重打击")
+    assert window.history.read(2)[1]["pick"] == 2
+    raw["run"] = "new-run"
+    send(window, 3, "ready", raw)
+    wait_for(window, "智能构筑")
+    assert window.policy.currentData() == "auto" and not window.focus.isEnabled()
+
+
+def test_unknown_is_qualified_in_recommendation_and_comparison(window):
+    raw = choice("card_reward_v69")
+    raw["options"][0]["id"] = "unknown"
+    send(window, 1, "ready", raw)
+    wait_for(window, "已知选项中首选")
+    assert "未评估" in content(window)
+    assert "首选" not in [widget.text() for widget in window.findChildren(QLabel)]

@@ -1,9 +1,9 @@
 """Conservative, deterministic comparisons for visible Act I choices."""
 
-from collections import Counter
 from dataclasses import dataclass
 
-from .model import CARDS, Unsupported, _items, _number, _text
+from .builds import UNREMOVABLE, Plan, Strategy
+from .model import Unsupported, _items, _number, _text
 from .routes import routes
 
 TITLES = {
@@ -17,6 +17,8 @@ TITLES = {
     "remove": "选择移除",
     "transform": "选择变化",
 }
+GRID_SCENES = {"upgrade", "remove", "transform"}
+PARTIAL_SCENES = GRID_SCENES | {"card_reward", "shop"}
 
 
 @dataclass(frozen=True)
@@ -34,10 +36,43 @@ class Advice:
     options: tuple[Option, ...]
     pick: int | None
     note: str
+    strategy: Strategy
+    build: str
+    partial: bool
+    tied: tuple[int, ...]
+
+    @property
+    def recommendation(self):
+        prefix = "已知选项中" if self.partial else ""
+        return prefix + ("并列首选" if self.tied else "首选")
 
     @property
     def best(self):
         return self.options[self.pick] if self.pick is not None else None
+
+
+def historical(saved):
+    """Describe the recorded answer without inferring missing strategy or player actions."""
+    if not isinstance(saved, dict):
+        return "当时 · 未保存实时建议"
+    try:
+        mode = saved.get("strategy")
+        title = Strategy(**mode).label if mode else "旧版未记录策略"
+        pick = saved.get("pick")
+        if pick is None:
+            return f"当时 · {title} · 无首选  {saved.get('note', '')}"
+        if type(pick) is not int or pick < 0:
+            raise ValueError
+        option = saved["options"][pick]
+        prefix = "仅比较已知项 · " if saved.get("partial") else ""
+        tied = (
+            ("并列第 " + "、".join(str(i + 1) for i in saved["tied"]) + " 项 · ")
+            if saved.get("tied")
+            else ""
+        )
+        return f"当时 · {title} · {prefix}{tied}第 {pick + 1} 项 {option['label']}\n{option['reason']}"
+    except (KeyError, TypeError, ValueError, IndexError):
+        return "当时 · 保存的建议无法解读"
 
 
 NEOW = {
@@ -81,124 +116,21 @@ def _neow(kind, obj, hp_ratio, gold):
     return base - penalty, text + warning
 
 
-# Flexible selection heuristics are independent of exact combat simulation coverage.
-CARD_ROLES = {
-    "Cleave": "area",
-    "Whirlwind": "area",
-    "Immolate": "area",
-    "Thunderclap": "area",
-    "Iron Wave": "hybrid",
-    "Uppercut": "hybrid",
-    "Clothesline": "hybrid",
-    "Twin Strike": "attack",
-    "Wild Strike": "attack",
-    "Reckless Charge": "attack",
-    "Pummel": "attack",
-    "Anger": "attack",
-    "Carnage": "attack",
-    "Hemokinesis": "attack",
-    "Bludgeon": "attack",
-    "Pommel Strike": "attack",
-    "Perfected Strike": "attack",
-    "Sword Boomerang": "attack",
-    "Feed": "attack",
-    "Heavy Blade": "strength",
-    "Limit Break": "strength",
-    "Flex": "strength",
-    "Inflame": "scale",
-    "Demon Form": "scale",
-    "Spot Weakness": "scale",
-    "Shrug It Off": "defense",
-    "Power Through": "defense",
-    "Flame Barrier": "defense",
-    "Impervious": "defense",
-    "True Grit": "defense",
-    "Body Slam": "block",
-    "Battle Trance": "draw",
-    "Offering": "draw",
-    "Burning Pact": "draw",
-    "Strike_R": "starter",
-    "Defend_R": "starter",
-    "Bash": "starter",
-}
-
-
-def _card(obj, deck):
-    cid = _text(obj, "id")
-    roles = Counter(CARD_ROLES.get(card["id"]) for card in deck)
-    copies = sum(card["id"] == cid for card in deck)
-    role = CARD_ROLES.get(cid)
-    need_attack = roles["attack"] + roles["area"] + roles["hybrid"] < 2
-    ratings = {
-        "area": (85 if not roles["area"] else 48, "补群体输出，方便处理多目标战斗。"),
-        "hybrid": (71, "兼顾输出与减伤。"),
-        "attack": (
-            76 if need_attack else 52,
-            "前期补输出。" if need_attack else "已有多张输出牌。",
-        ),
-        "strength": (70 if roles["scale"] else 36, "依赖力量来源。"),
-        "scale": (68, "为长战斗提供力量成长。"),
-        "defense": (70 if roles["defense"] < 2 else 48, "补充防守手段。"),
-        "block": (64 if roles["defense"] >= 2 else 34, "依赖稳定的格挡来源。"),
-        "draw": (62, "增加过牌选择。"),
-        "starter": (15, "同类基础牌边际收益较低。"),
-    }
-    if role not in ratings:
-        return None
-    value, text = ratings[role]
-    if copies:
-        text += f"已有 {copies} 张同名牌。"
-    if "upgrades" in obj and _number(obj, "upgrades"):
-        value += 6
-        text += "已升级。"
-    if cid not in CARDS:
-        text += "暂未纳入战斗模拟。"
-    return value - 16 * copies, text
-
-
-def _target(kind, cards):
-    candidates = []
-    for c in cards:
-        cid = c["id"]
-        if kind == "upgrade":
-            if not c["can_upgrade"]:
-                continue
-            value = {
-                "Bash": 90,
-                "Uppercut": 96,
-                "Inflame": 80,
-                "True Grit": 87,
-                "Strike_R": 25,
-                "Defend_R": 30,
-            }.get(cid, 60)
-        else:
-            if cid in {"AscendersBane", "CurseOfTheBell", "Necronomicurse"}:
-                continue
-            value = (
-                100
-                if c["type"] == "CURSE" and kind == "remove"
-                else (85 if cid == "Strike_R" else 72 if cid == "Defend_R" else 10)
-            )
-            value -= min(20, c["upgrades"] * 5)
-        candidates.append((value, c["name"]))
-    return max(candidates, key=lambda item: item[0], default=None)
-
-
-def _evaluate(scene, kind, obj, data, ratio, gold, deck):
+def _evaluate(scene, kind, obj, data, ratio, gold, plan):
     if scene == "neow":
         return _neow(kind, obj, ratio, gold)
     if scene in {"card_reward", "shop"} and kind == "card":
-        return _card(obj, deck)
+        return plan.reward(obj)
     if scene == "card_reward":
         return {
-            "skip": (50, "保持牌组精简。"),
+            "skip": plan.skip(),
             "bowl": (56, "放弃选牌，增加生命上限。"),
         }.get(kind)
     if scene == "campfire":
         if kind == "smith":
-            choice = _target("upgrade", deck)
+            choice = plan.best_target("upgrade")
             if choice:
-                return 73, f"可优先升级「{choice[1]}」，提升后续战斗效率。"
+                return 73, f"可优先升级「{choice.name}」。{choice.reason}"
         return {
             "rest": (
                 96 if ratio < 0.55 else 40,
@@ -213,11 +145,11 @@ def _evaluate(scene, kind, obj, data, ratio, gold, deck):
         if kind == "leave":
             return 43, "保留金币，等待后续商店。"
         if kind == "purge":
-            choice = _target("remove", deck)
+            choice = plan.best_target("remove")
             if choice:
                 return (
-                    105 if choice[0] == 100 else 58
-                ), f"优先考虑移除「{choice[1]}」。"
+                    105 if choice.value == 100 else 58
+                ), f"优先考虑移除「{choice.name}」。{choice.reason}"
         if kind == "relic":
             return {
                 "Vajra": (100, "开战获得力量，多段攻击受益。"),
@@ -242,15 +174,8 @@ def _evaluate(scene, kind, obj, data, ratio, gold, deck):
             "max_hp": (70, "提高生命上限，收益稳定。"),
             "relic_curse": (42, "遗物随机，诅咒会影响抽牌。"),
         }.get(kind)
-    if scene in {"upgrade", "remove", "transform"} and kind == "target":
-        card = _read_card(obj)
-        target = _target(scene, [card])
-        if target:
-            return target[0], {
-                "upgrade": "优先强化常用核心牌。",
-                "remove": "优先移除可删诅咒与基础打击。",
-                "transform": "优先替换基础牌，变化结果随机。",
-            }[scene]
+    if scene in GRID_SCENES and kind == "target":
+        return plan.target(scene, obj)
     return None
 
 
@@ -265,17 +190,17 @@ def _read_card(card):
 
 NOTES = {
     "neow": "按稳健开局比较收益与代价，随机结果需重新评估。",
-    "card_reward": "按已有牌组的输出、防守和重复牌比较，选牌范围与战斗模拟覆盖不同。",
+    "card_reward": "结合本局短板和已有配合选牌。",
     "campfire": "按当前生命与升级机会比较，暂按普通通关目标评估。",
     "event": "只比较当前可见选项，未揭示的结果保持未知。",
     "shop": "按当前价格比较单次购买与离开，购买后重新评估。",
     "upgrade": "仅列出当前可选的升级目标。",
-    "remove": "仅列出当前可移除的牌。",
+    "remove": "永久移除会改变主牌组，与战斗中的消耗不同。",
     "transform": "变化结果未知，选定后等待新局面。",
 }
 
 
-def _decide(data):
+def _decide(data, strategy):
     scene = _text(data, "scene")
     if (
         scene not in TITLES
@@ -292,6 +217,7 @@ def _decide(data):
     gold = _number(p, "gold", 0, 999999)
     deck = [_read_card(c) for c in _items(data, "deck", 150)]
     relics = {_text(r, "id") for r in _items(data, "relics", 128)}
+    plan = Plan(deck, relics, p["hp"], ratio, data["floor"], strategy)
     options = []
     ranked = []
     partial = False
@@ -325,6 +251,13 @@ def _decide(data):
                     enabled = False
             if scene == "shop" and kind == "potion" and "Sozu" in relics:
                 enabled = False
+            if scene in GRID_SCENES and kind == "target" and enabled:
+                card = _read_card(obj)
+                enabled = (
+                    card["can_upgrade"]
+                    if scene == "upgrade"
+                    else card["id"] not in UNREMOVABLE
+                )
             price = 0
             if scene == "shop" and kind != "leave":
                 price = _number(obj, "price", 0, 999999)
@@ -332,30 +265,58 @@ def _decide(data):
                 reason = "金币不足" if price > gold else "当前不可选"
                 enabled = False
             else:
-                result = _evaluate(scene, kind, obj, data, ratio, gold, deck)
+                result = _evaluate(scene, kind, obj, data, ratio, gold, plan)
                 if result is None:
                     partial = True
-                    reason = "规则尚未覆盖，请自行判断。"
+                    reason = "未评估，规则尚未覆盖，请自行判断。"
                 else:
                     value, reason = result
-                    ranked.append((value - price // 8, i))
+                    if value is not None:
+                        ranked.append((value - price // 8, i))
             if price:
                 reason = f"{price} 金币 · " + reason
             options.append(Option(label, reason, enabled))
     if not options:
         raise Unsupported("没有可显示的选项")
-    pick = max(ranked, key=lambda entry: entry[0])[1] if ranked else None
-    if partial:
-        if scene == "shop":
-            note = "部分商品未覆盖，仅比较已知选项。" + note
-        else:
-            pick = None
-            note = "存在未覆盖的选项，暂停排序。" + note
-    return Advice(scene, tuple(options), pick, note)
+    pick, tied = None, ()
+    if partial and scene not in PARTIAL_SCENES:
+        note = "存在未覆盖的选项，暂停排序。" + note
+    elif ranked:
+        top = max(score for score, _ in ranked)
+        leaders = [i for score, i in ranked if score == top]
+        pick = leaders[0]
+        if scene in PARTIAL_SCENES and len(leaders) > 1:
+            # Stable identity for the representative. Never reorder the visible list.
+            def key(i):
+                obj = data["options"][i]
+                return (
+                    obj["kind"],
+                    str(obj.get("id", "")),
+                    obj.get("upgrades", 0) if obj["kind"] in {"card", "target"} else 0,
+                    obj["label"],
+                )
+
+            pick = min(leaders, key=key)
+            tied = tuple(leaders)
+            note = (
+                "第 "
+                + "、".join(str(i + 1) for i in leaders)
+                + " 项并列，当前短板、协同和代价的综合评价相同。"
+                + note
+            )
+        if partial:
+            note = "部分选项未评估，仅比较已知可选项。" + note
+    elif partial:
+        note = "缺少可评估的选项。" + note
+    elif scene in {"remove", "transform"} and any(o.enabled for o in options):
+        note = "可选牌均建议保留，若允许可取消。" + note
+    return Advice(
+        scene, tuple(options), pick, note, strategy, plan.summary(), partial, tied
+    )
 
 
-def decide(data) -> Advice:
+def decide(data, strategy=Strategy()) -> Advice:
     try:
-        return _decide(data)
+        return _decide(data, strategy)
     except (KeyError, IndexError, TypeError) as exc:
         raise Unsupported(f"决策数据不完整 · {exc}") from exc

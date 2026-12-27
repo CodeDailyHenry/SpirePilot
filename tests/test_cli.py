@@ -34,3 +34,30 @@ def test_neow_cli(monkeypatch, capsys):
     assert main() == 0
     text = capsys.readouterr().out
     assert "鲸鱼开局" in text and "最大生命值 +8" in text
+
+
+def test_cli_replay_distinguishes_historical_and_current_strategy(
+    tmp_path, monkeypatch, capsys
+):
+    import json
+    from pathlib import Path
+    from spirepilot.builds import Strategy
+    from spirepilot.planning import decide
+
+    path = tmp_path / "history.sqlite3"
+    raw = json.loads(Path("examples/card_reward_v69.json").read_text(encoding="utf8"))
+    with History(path) as history:
+        frame = Frame("cli", 1, 69, 1000000, "ready", raw)
+        history.save(frame)
+        history.record(frame, decide(raw, Strategy("lock", "block")))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["spirepilot", "--db", str(path), "--replay", "1", "--prefer", "strength"],
+    )
+    assert main() == 0
+    out = capsys.readouterr().out
+    assert "当时 · 锁定流派 · 盾战" in out and "火焰屏障" in out
+    assert "偏好流派 · 力量" in out and "首选  双重打击" in out
+    with History(path) as history:
+        assert history.read(1)[1]["strategy"]["focus"] == "block"
