@@ -1,0 +1,47 @@
+{
+  "run": "example-silent-poison",
+  "character": "THE_SILENT",
+  "act": 1,
+  "floor": 12,
+  "turn": 2,
+  "ascension": 0,
+  "draw_count": 7,
+  "discard_count": 3,
+  "exhume_count": 0,
+  "strike_count": 5,
+  "cards_played": 0,
+  "attacks_played": 0,
+  "discarded_this_turn": 0,
+  "player": {
+    "hp": 62,
+    "max_hp": 70,
+    "energy": 3,
+    "block": 0,
+    "powers": {}
+  },
+  "relics": [
+    {"id": "Ring of the Snake", "counter": -1},
+    {"id": "Snake Skull", "counter": -1}
+  ],
+  "hand": [
+    {"id": "Deadly Poison", "cost": 1, "upgrades": 0},
+    {"id": "Catalyst", "cost": 1, "upgrades": 1},
+    {"id": "Neutralize", "cost": 0, "upgrades": 0},
+    {"id": "Defend_G", "cost": 1, "upgrades": 0},
+    {"id": "Strike_G", "cost": 1, "upgrades": 0}
+  ],
+  "enemies": [
+    {
+      "id": "Cultist",
+      "name": "邪教徒",
+      "hp": 20,
+      "max_hp": 50,
+      "block": 0,
+      "intent": "ATTACK",
+      "damage": 16,
+      "hits": 1,
+      "attack_base": 16,
+      "powers": {"Poison": 1}
+    }
+  ]
+}

@@ -30,6 +30,7 @@ def choices(card, hand):
 
 
 HIGH_VALUE_CARDS = {
+    # Ironclad
     "Bash",
     "Uppercut",
     "Shockwave",
@@ -54,6 +55,34 @@ HIGH_VALUE_CARDS = {
     "Second Wind",
     "Power Through",
     "Searing Blow",
+    # Silent
+    "Neutralize",
+    "Footwork",
+    "After Image",
+    "Wraith Form v2",
+    "Catalyst",
+    "Corpse Explosion",
+    "Adrenaline",
+    "Blade Dance",
+    "Accuracy",
+    "Noxious Fumes",
+    "Leg Sweep",
+    "Malaise",
+    "Burst",
+    "Night Terror",
+    "Well Laid Plans",
+    "Acrobatics",
+    "Backflip",
+    "Calculated Gamble",
+    "PiercingWail",
+    "Terror",
+    "Glass Knife",
+    "Dash",
+    "Predator",
+    "Skewer",
+    "Bouncing Flask",
+    "Crippling Poison",
+    "Deadly Poison",
 }
 DRAW_FOLLOWUPS = {
     "Pommel Strike",
@@ -64,6 +93,15 @@ DRAW_FOLLOWUPS = {
     "Warcry",
     "Dropkick",
     "Havoc",
+    "Acrobatics",
+    "Adrenaline",
+    "Backflip",
+    "Calculated Gamble",
+    "Dagger Throw",
+    "Escape Plan",
+    "Expertise",
+    "Prepared",
+    "Quick Slash",
 }
 
 
@@ -74,7 +112,7 @@ def _upgrade_value(card: Card) -> int:
         return 32
     if card.kind == "power" or card.id in HIGH_VALUE_CARDS:
         return 30
-    if card.id not in {"Strike_R", "Defend_R"}:
+    if card.id not in {"Strike_R", "Defend_R", "Strike_G", "Defend_G"}:
         return 22
     return 14
 
@@ -93,13 +131,28 @@ def _exhaust_value(card: Card) -> int:
         return 35
     if cid == "Sentinel":
         return 0
-    if cid in {"Strike_R", "Defend_R"}:
+    if cid in {"Strike_R", "Defend_R", "Strike_G", "Defend_G"}:
         return 14 if not card.upgrades else 8
     if card.kind == "power":
         return -55
     if cid in HIGH_VALUE_CARDS or card.upgrades:
         return -38
     return -24
+
+
+def _discard_value(card: Card) -> int:
+    cid = card.id
+    if cid in {"Tactician", "Reflex"}:
+        return 48
+    if cid in {"Burn", "Decay", "Pain", "Regret", "Normality", "Wound", "Doubt", "Shame"}:
+        return 34
+    if cid in {"Dazed", "AscendersBane", "Clumsy", "Slimed"}:
+        return 20
+    if cid in {"Strike_R", "Defend_R", "Strike_G", "Defend_G"}:
+        return 10
+    if card.kind == "power" or cid in HIGH_VALUE_CARDS:
+        return -18
+    return -4
 
 
 class Resolution:
@@ -130,6 +183,9 @@ class Resolution:
         self.setup = state.setup
         self.max_hp_gain = state.max_hp_gain
         self.time_warp_ended = state.time_warp_ended
+        self.attacks_played = state.attacks_played
+        self.discarded_this_turn = state.discarded_this_turn
+        self.kite_used = state.kite_used
         self.pending = list(state.pending)
         self.opaque = state.opaque
         self.info_draws = state.info_draws
@@ -190,6 +246,9 @@ class Resolution:
             setup=self.setup,
             max_hp_gain=self.max_hp_gain,
             time_warp_ended=self.time_warp_ended,
+            attacks_played=self.attacks_played,
+            discarded_this_turn=self.discarded_this_turn,
+            kite_used=self.kite_used,
         )
 
     def wait(self, why, *, opaque=False):
@@ -259,7 +318,13 @@ class Resolution:
         if self.has_relic("Self Forming Clay"):
             self.clay_triggers += 1
         self.hand = [
-            replace(c, cost=max(0, c.cost - 1)) if c.id == "Blood for Blood" else c
+            replace(c, cost=max(0, c.cost - 1))
+            if c.id == "Blood for Blood"
+            else (
+                replace(c, cost=c.cost + 1)
+                if c.id == "Masterful Stab"
+                else c
+            )
             for c in self.hand
         ]
         self._sync_red_skull()
@@ -367,6 +432,90 @@ class Resolution:
         )
         self.trace.append(f"{e.name} 触发模式转换，取消攻击并获得 20 格挡")
 
+    def _on_enemy_killed(self, i, e):
+        if e.unawakened:
+            # Awakened One phase 1 transitions to phase 2 instead of ending combat.
+            self.setup += 300
+            self.trace.append(f"{e.name} 一阶段击败，即将觉醒进入二阶段")
+            return
+        if self.has_relic("Gremlin Horn") and self.living():
+            self.trace.append("地精之角触发")
+            self.gain_energy(1)
+            self.draw(1)
+        # Fungi Beast Spore Cloud applies Vulnerable on death if battle continues.
+        if e.spore_cloud and self.living():
+            self.trace.append(f"{e.name} 孢子云触发")
+            self.apply_player_vulnerable(e.spore_cloud)
+        # Corpse Explosion deals max_hp * stacks AoE damage to remaining enemies.
+        if e.corpse_explosion > 0 and e.max_hp > 0:
+            boom = e.max_hp * e.corpse_explosion
+            others = [j for j in self.living() if j != i]
+            if others:
+                self.trace.append(f"{e.name} 尸爆造成全体 {boom} 伤害")
+                for j in others:
+                    self.deal(j, boom, normal=False)
+
+    def lose_enemy_hp(self, i, amount, label=""):
+        """Direct HP loss bypassing Block (Poison tick, Choked)."""
+        e = self.enemies[i]
+        if not e.hp or amount <= 0:
+            return 0
+        if e.intangible > 0 and amount > 1:
+            amount = 1
+        lost = min(e.hp, amount)
+        new_hp = e.hp - lost
+        self.enemies[i] = replace(e, hp=new_hp)
+        if label:
+            self.trace.append(f"{e.name} {label}失去 {lost} 生命")
+        if new_hp == 0:
+            self._on_enemy_killed(i, e)
+        return lost
+
+    def apply_poison(self, i, amount):
+        e = self.enemies[i]
+        if not e.hp or amount <= 0:
+            return
+        if self.has_relic("Snake Skull"):
+            amount += 1
+        if e.artifact:
+            self.enemies[i] = replace(e, artifact=e.artifact - 1, stripped=e.stripped + 1)
+            self.trace.append(f"{e.name} 的人工制品抵消中毒")
+            return
+        self.enemies[i] = replace(e, poison=e.poison + amount)
+        self.trace.append(f"{e.name} 中毒 +{amount}")
+
+    def discard_card(self, card, *, from_hand=True):
+        if from_hand and card in self.hand:
+            self.hand.remove(card)
+            self.setup += _discard_value(card)
+        if self.discard_count is not None:
+            self.discard_count += 1
+        self.discarded_this_turn += 1
+        self.hand = [
+            replace(c, cost=max(0, c.cost - 1)) if c.id == "Eviscerate" else c
+            for c in self.hand
+        ]
+        if self.has_relic("HoveringKite") and not self.kite_used:
+            self.kite_used = True
+            self.trace.append("悬浮风筝触发")
+            self.gain_energy(1)
+        if self.has_relic("Tough Bandages"):
+            self.trace.append("结实绷带 +3 格挡")
+            self.gain_block(3)
+        if self.has_relic("Tingsha"):
+            living = self.living()
+            if len(living) == 1:
+                self.deal(living[0], 3, normal=False)
+                self.trace.append("铜钹 3 伤害")
+            elif len(living) > 1:
+                self.wait("铜钹随机目标 3 伤害", opaque=True)
+        if "on_discard_draw" in card.rule:
+            self.trace.append(f"弃置{card.name}触发抽牌")
+            self.draw(card.rule["on_discard_draw"][card.level])
+        if "on_discard_energy" in card.rule:
+            self.trace.append(f"弃置{card.name}触发能量")
+            self.gain_energy(card.rule["on_discard_energy"][card.level])
+
     def deal(self, i, amount, normal=False, *, defer_shift=False):
         """Damage after attack modifiers. Thorns and powers never trigger Curl Up/Angry."""
         e = self.enemies[i]
@@ -410,20 +559,12 @@ class Resolution:
         if lost <= 0:
             return 0
         if new_hp == 0:
-            if e.unawakened:
-                # Awakened One phase 1 transitions to phase 2 instead of ending combat.
-                self.setup += 300
-                self.trace.append(f"{e.name} 一阶段击败，即将觉醒进入二阶段")
-                return lost
-            if self.has_relic("Gremlin Horn") and self.living():
-                self.trace.append("地精之角触发")
-                self.gain_energy(1)
-                self.draw(1)
-            # Fungi Beast Spore Cloud applies Vulnerable on death if battle continues.
-            if e.spore_cloud and self.living():
-                self.trace.append(f"{e.name} 孢子云触发")
-                self.apply_player_vulnerable(e.spore_cloud)
+            self._on_enemy_killed(i, e)
             return lost
+        # Envenom applies Poison on unblocked attack damage.
+        if normal and self.buffs.get("Envenom", 0) > 0:
+            self.apply_poison(i, self.buffs["Envenom"])
+            updated = self.enemies[i]
         # Surviving enemy hit reactions:
         # 1. Lagavulin wakes from SLEEP on HP loss and is stunned this turn.
         if updated.intent == "SLEEP":
@@ -546,7 +687,11 @@ class Resolution:
             self.wait("面板取整后无法唯一还原敌方伤害", opaque=True)
             return
         hit = intent_damage(
-            e.attack, e.weak, self.vulnerable, self.has_relic("Odd Mushroom")
+            e.attack,
+            e.weak,
+            self.vulnerable,
+            self.has_relic("Odd Mushroom"),
+            self.has_relic("Paper Crane"),
         )
         self.enemies[i] = replace(e, incoming=hit * e.hits)
 
@@ -554,7 +699,14 @@ class Resolution:
         e = self.enemies[i]
         if not e.hp:
             return
-        label = {"weak": "虚弱", "vulnerable": "易伤", "disarm": "力量降低"}[kind]
+        label = {
+            "weak": "虚弱",
+            "vulnerable": "易伤",
+            "disarm": "力量降低",
+            "temp_disarm": "本回合力量降低",
+            "choke": "勒脖",
+            "corpse_explosion": "尸爆",
+        }[kind]
         if e.artifact:
             self.enemies[i] = replace(e, artifact=e.artifact - 1, stripped=e.stripped + 1)
             self.trace.append(f"{e.name} 的人工制品抵消{label}")
@@ -569,11 +721,18 @@ class Resolution:
             self.enemies[i] = replace(e, weak=e.weak + amount)
             if not e.weak:
                 self.refresh_intent(i)
-        else:
+        elif kind == "disarm":
             self.enemies[i] = replace(
                 e, attack=max(0, e.attack - amount), disarmed=e.disarmed + amount
             )
             self.refresh_intent(i)
+        elif kind == "temp_disarm":
+            self.enemies[i] = replace(e, attack=max(0, e.attack - amount))
+            self.refresh_intent(i)
+        elif kind == "choke":
+            self.enemies[i] = replace(e, choked=e.choked + amount)
+        elif kind == "corpse_explosion":
+            self.enemies[i] = replace(e, corpse_explosion=e.corpse_explosion + amount)
 
     def add_card(self, card):
         if len(self.hand) < 10:
@@ -608,10 +767,40 @@ class Resolution:
                 per_copy = (
                     38
                     if chosen.kind == "power"
-                    else (28 if chosen.id != "Strike_R" else 18)
+                    else (28 if chosen.id not in {"Strike_R", "Strike_G"} else 18)
                 )
                 self.setup += n * per_copy
                 self.trace.append(f"复制{chosen.name} × {n}")
+        elif kind == "discard":
+            if self.hand:
+                target = chosen or self.hand[0]
+                self.trace.append(f"弃置{target.name}")
+                self.discard_card(target, from_hand=True)
+            else:
+                self.trace.append("没有其他手牌可弃置")
+        elif kind == "setup":
+            if self.hand:
+                target = chosen or self.hand[0]
+                self.hand.remove(target)
+                if self.draw_count is not None:
+                    self.draw_count += 1
+                self.setup += 16 + 16 * max(0, target.cost)
+                self.trace.append(f"将{target.name}置顶并变为零费")
+            else:
+                self.trace.append("没有其他手牌可部署")
+        elif kind == "nightmare":
+            if self.hand:
+                target = chosen or self.hand[0]
+                self.buffs["Night Terror"] = self.buffs.get("Night Terror", 0) + 1
+                val = (
+                    42
+                    if target.kind == "power" or target.id in HIGH_VALUE_CARDS
+                    else (10 if target.id in {"Strike_G", "Defend_G", "Strike_R", "Defend_R"} else 24)
+                )
+                self.setup += 3 * val
+                self.trace.append(f"下回合手牌加入 3 张{target.name}")
+            else:
+                self.trace.append("没有其他手牌可夜魇")
         elif self.hand:
             if chosen or len(self.hand) == 1:
                 target = chosen or self.hand[0]
@@ -625,8 +814,21 @@ class Resolution:
 
     def activate(self, card):
         cid = card.id
+        key = card.rule.get("buff_id", cid)
         amount = card.rule["buff"][card.level]
-        self.buffs[cid] = self.buffs.get(cid, 0) + amount
+        if cid == "Wraith Form v2":
+            intangible = card.rule["intangible"][card.level]
+            self.buffs["IntangiblePlayer"] = (
+                self.buffs.get("IntangiblePlayer", 0) + intangible
+            )
+            self.trace.append(f"无实体 +{intangible}")
+            if self.buffs.get("Artifact", 0) > 0:
+                self._consume_player_artifact("幽魂形态每回合降敏")
+            else:
+                self.buffs["Wraith Form v2"] = self.buffs.get("Wraith Form v2", 0) - 1
+                self.trace.append("每回合末失去 1 敏捷")
+            return
+        self.buffs[key] = self.buffs.get(key, 0) + amount
         if cid == "Combust":
             self.buffs["combust_cost"] = self.buffs.get("combust_cost", 0) + 1
             self.trace.append(f"回合末失去 1 生命，群伤 {amount}")
@@ -643,6 +845,12 @@ class Resolution:
             self.trace.append(f"每次攻击获得 {amount} 格挡")
         elif cid == "Double Tap":
             self.trace.append(f"接下来 {amount} 张攻击打两次")
+        elif cid == "Burst":
+            self.trace.append(f"接下来 {amount} 张技能打两次")
+        elif cid == "Blur":
+            self.trace.append("下回合保留格挡")
+        elif cid == "Phantasmal Killer":
+            self.trace.append("下回合攻击伤害翻倍")
         else:
             self.trace.append(f"{card.name} +{amount}")
         if "future" in card.rule:
@@ -652,8 +860,12 @@ class Resolution:
         rule = card.rule
         level = card.level
         base = self.block if rule.get("use_block") else card.base_damage
+        if card.id == "Shiv":
+            base += self.buffs.get("Accuracy", 0)
         if rule.get("strike") and self.has_relic("StrikeDummy"):
             base += 3
+        if paid == 0 and self.has_relic("WristBlade"):
+            base += 4
         hits = (
             paid + (2 if self.has_relic("Chemical X") else 0)
             if rule.get("x_cost")
@@ -665,14 +877,21 @@ class Resolution:
                 return
             base += self.strikes * rule["per_strike"][level]
             self.trace.append(f"打击牌 {self.strikes} 张")
-        if card.id == "Fiend Fire":
+        elif card.id == "Fiend Fire":
             hits = len(self.hand)
+        elif card.id == "Finisher":
+            hits = self.attacks_played
+        elif card.id == "Flechettes":
+            hits = sum(1 for c in self.hand if c.kind == "skill")
+        elif card.id == "Bane" and targets and self.enemies[targets[0]].poison > 0:
+            hits = 2
         vigor = self.buffs.pop("Vigor", 0)
         if vigor:
             self.trace.append(f"活力 +{vigor}")
         # Base damage is locked in before self-damage and exhaust actions resolve.
         raw = max(0, base + vigor + self.strength * rule.get("scaling", (1, 1))[level])
         pen_nib = self.buffs.get("Pen Nib", 0) > 0
+        double_damage = self.buffs.get("Double Damage", 0) > 0
         paper_frog = self.has_relic("Paper Frog")
         if card.id in {"Sever Soul", "Fiend Fire"}:
             self.exhaust_group(card.id == "Fiend Fire")
@@ -689,7 +908,9 @@ class Resolution:
         drained = 0
         for i in targets:
             e = self.enemies[i]
-            hit = attack_damage(raw, self.state.weak, e.vulnerable, paper_frog, pen_nib)
+            hit = attack_damage(
+                raw, self.state.weak, e.vulnerable, paper_frog, pen_nib, double_damage
+            )
             if e.slow > 0:
                 hit = hit * (10 + e.slow) // 10
             lost = count = 0
@@ -721,6 +942,15 @@ class Resolution:
             heal = self.heal_hp(drained)
             if not heal:
                 self.trace.append("回复 0 生命")
+        if card.id == "Unload":
+            non_attacks = [c for c in self.hand if c.kind != "attack"]
+            if non_attacks:
+                self.trace.append(f"弃置 {len(non_attacks)} 张非攻击牌")
+                for c in non_attacks:
+                    self.discard_card(c, from_hand=True)
+        if card.id == "Glass Knife":
+            self.trace.append("玻璃刀刃本场战斗基础伤害 -2")
+        self.attacks_played += 1
 
     def exhaust_group(self, all_cards=False, block=None):
         cards = [c for c in self.hand if all_cards or c.kind != "attack"]
@@ -741,7 +971,21 @@ class Resolution:
                 return True
         return False
 
-    def _on_card_triggers(self, card, sharp_hide_total):
+    def _on_card_triggers(self, card, sharp_hide_total, choked_before=None):
+        # After Image grants 1 block per stack whenever any card is played.
+        if self.buffs.get("After Image", 0) > 0:
+            self.gain_block(self.buffs["After Image"])
+        # A Thousand Cuts deals AoE damage whenever any card is played.
+        if self.buffs.get("Thousand Cuts", 0) > 0:
+            cuts = self.buffs["Thousand Cuts"]
+            for i in self.living():
+                self.deal(i, cuts, normal=False)
+            self.trace.append(f"凌迟全体 {cuts} 伤害")
+        # Choked causes affected enemies to lose HP whenever another card is played.
+        if choked_before:
+            for i, amt in choked_before:
+                if amt > 0 and self.enemies[i].hp > 0:
+                    self.lose_enemy_hp(i, amt, "勒脖")
         # Gremlin Nob Anger triggers on Skill cards (not Status cards like Slimed).
         if card.kind == "skill":
             for i in self.living():
@@ -820,6 +1064,8 @@ class Resolution:
                 self.strength if rule.get("double") else rule["strength"][level],
                 temporary=(cid == "Flex"),
             )
+        if "dexterity" in rule:
+            self.gain_dexterity(rule["dexterity"][level])
         if "spot" in rule:
             if self.enemies[target].hits:
                 self.gain_strength(rule["spot"][level])
@@ -833,6 +1079,9 @@ class Resolution:
             self.gain_energy(rule["energy"][level])
         if "buff" in rule:
             self.activate(card)
+        if "setup" in rule:
+            self.setup += rule["setup"][level]
+            self.trace.append(f"{card.name}获得长线收益")
         if cid == "Power Through":
             for _ in range(2):
                 self.add_card(Card(0, "Wound", -2, 0))
@@ -853,22 +1102,157 @@ class Resolution:
                 self.exhaust_group(block=value)
             else:
                 self.gain_block(value)
+        if "next_block" in rule:
+            nb = max(0, rule["next_block"][level] + self.dexterity)
+            if self.state.frail:
+                nb = nb * 3 // 4
+            self.buffs["Next Turn Block"] = self.buffs.get("Next Turn Block", 0) + nb
+            self.trace.append(f"下回合格挡 +{nb}")
+        if "next_energy" in rule:
+            ne = rule["next_energy"]
+            self.buffs["Energized"] = self.buffs.get("Energized", 0) + ne
+            self.trace.append(f"下回合能量 +{ne}")
+        if "next_energy_pair" in rule:
+            ne = rule["next_energy_pair"][level]
+            self.buffs["Energized"] = self.buffs.get("Energized", 0) + ne
+            self.trace.append(f"下回合能量 +{ne}")
+        if "next_draw" in rule:
+            nd = rule["next_draw"]
+            self.buffs["Draw Card"] = self.buffs.get("Draw Card", 0) + nd
+            self.trace.append(f"下回合额外抽 {nd} 张")
+        if "add_shivs" in rule:
+            n = rule["add_shivs"][level]
+            for _ in range(n):
+                self.add_card(Card(0, "Shiv", 0, 0))
+            self.trace.append(f"手牌加入 {n} 张小刀")
         if "choose" in rule:
             self.select(card, chosen)
         if card.kind == "attack":
             self.attack(card, targets, paid)
             if not self.hp:
                 return
-        for effect in ("weak", "vulnerable", "disarm"):
+        for effect in ("weak", "vulnerable", "disarm", "temp_disarm", "choke"):
             if effect in rule:
                 for i in targets:
                     if self.enemies[i].hp:
                         self.debuff(i, effect, rule[effect][level])
+        if "poison" in rule:
+            for i in targets:
+                if self.enemies[i].hp:
+                    self.apply_poison(i, rule["poison"][level])
+        if rule.get("corpse_explosion"):
+            for i in targets:
+                if self.enemies[i].hp:
+                    self.debuff(i, "corpse_explosion", 1)
+        if cid == "Catalyst" and target is not None:
+            e = self.enemies[target]
+            if e.hp and e.poison > 0:
+                mult = 2 if level else 1
+                self.apply_poison(target, e.poison * mult)
+            else:
+                self.trace.append("目标未中毒，催化剂无效果")
+        if "bouncing_poison" in rule:
+            bounces = rule["bouncing_poison"][level]
+            living = self.living()
+            if len(living) == 1:
+                for _ in range(bounces):
+                    self.apply_poison(living[0], 3)
+            elif len(living) > 1:
+                self.wait(f"随机弹跳 {bounces} 次各施加 3 层中毒", opaque=True)
+        if cid == "Malaise" and target is not None:
+            eff = paid + (2 if self.has_relic("Chemical X") else 0) + level
+            if eff > 0 and self.enemies[target].hp:
+                self.debuff(target, "disarm", eff)
+                self.debuff(target, "weak", eff)
+            else:
+                self.trace.append("萎靡强度为 0")
+        if cid == "Doppelganger":
+            eff = paid + (2 if self.has_relic("Chemical X") else 0) + level
+            if eff > 0:
+                self.buffs["Energized"] = self.buffs.get("Energized", 0) + eff
+                self.buffs["Draw Card"] = self.buffs.get("Draw Card", 0) + eff
+                self.trace.append(f"下回合能量 +{eff}，额外抽 {eff} 张")
+            else:
+                self.trace.append("双重存在强度为 0")
+        if cid == "Bullet Time":
+            self.hand = [
+                replace(c, cost=0) if c.cost > 0 else c for c in self.hand
+            ]
+            self.buffs["No Draw"] = 1
+            self.trace.append("手牌本回合费用归零，且不能再抽牌")
+        if cid == "Underhanded Strike":
+            if self.discarded_this_turn > 0:
+                self.gain_energy(2)
+            else:
+                self.trace.append("本回合尚未弃牌，未触发回能")
+        if cid == "Heel Hook" and target is not None and self.enemies[target].weak:
+            self.gain_energy(1)
+            self.draw(1)
         if cid == "Dropkick" and self.enemies[target].vulnerable:
             self.gain_energy(1)
             self.draw(1)
+        if cid == "Calculated Gamble":
+            n = len(self.hand)
+            if n:
+                self.trace.append(f"弃置全部 {n} 张手牌并重抽")
+                for c in list(self.hand):
+                    self.discard_card(c, from_hand=True)
+                self.draw(n)
+            else:
+                self.trace.append("没有手牌可下注")
+        if cid == "Storm of Steel":
+            n = len(self.hand)
+            if n:
+                self.trace.append(f"弃置 {n} 张手牌生成 {n} 张小刀")
+                for c in list(self.hand):
+                    self.discard_card(c, from_hand=True)
+                for _ in range(n):
+                    self.add_card(Card(0, "Shiv", 0, level))
+            else:
+                self.trace.append("没有手牌可转化为小刀")
+        if "discard_count" in rule:
+            need = rule["discard_count"][level]
+            if len(self.hand) <= need:
+                if self.hand:
+                    self.trace.append(f"弃置全部 {len(self.hand)} 张手牌")
+                    for c in list(self.hand):
+                        self.discard_card(c, from_hand=True)
+            else:
+                self.wait(f"选择弃置 {need} 张手牌", opaque=True)
+        if "discard_random" in rule:
+            if len(self.hand) == 1:
+                target_c = self.hand[0]
+                self.trace.append(f"弃置{target_c.name}")
+                self.discard_card(target_c, from_hand=True)
+            elif len(self.hand) > 1:
+                self.wait("随机弃置一张手牌", opaque=True)
         if "draw" in rule:
             self.draw(rule["draw"][level])
+            if cid == "Escape Plan" and not self.suppress_info and self.pending:
+                self.info_bonus += 10
+        if "draw_to" in rule:
+            need = max(0, rule["draw_to"][level] - len(self.hand))
+            if need > 0:
+                self.draw(need)
+            else:
+                self.trace.append("手牌数量已达上限")
+        if "discard_after" in rule or "discard_after_pair" in rule:
+            need = (
+                rule["discard_after_pair"][level]
+                if "discard_after_pair" in rule
+                else rule["discard_after"]
+            )
+            if self.pending:
+                self.trace.append(f"抽牌后选择弃置 {need} 张")
+            elif len(self.hand) <= need:
+                for c in list(self.hand):
+                    self.discard_card(c, from_hand=True)
+            else:
+                self.wait(f"选择弃置 {need} 张手牌", opaque=True)
+        if cid == "Distraction":
+            if not self.suppress_info:
+                self.wait("生成本回合零费的随机技能")
+                self.info_bonus += 65 + 6 * min(self.energy, 4)
         if cid == "Battle Trance":
             self.buffs["No Draw"] = 1
             self.trace.append("本回合不能再抽牌")
@@ -948,29 +1332,46 @@ class Resolution:
         sharp_hide = sum(
             self.enemies[i].sharp_hide for i in self.living() if self.enemies[i].sharp_hide
         )
+        choked_before = [
+            (i, self.enemies[i].choked)
+            for i in self.living()
+            if self.enemies[i].choked > 0
+        ]
         chosen = next((c for c in self.hand if c.slot == choice), None)
-        twice = card.kind == "attack" and self.buffs.get("Double Tap", 0) > 0
-        if twice:
+        twice_label = None
+        if card.kind == "attack" and self.buffs.get("Double Tap", 0) > 0:
             self.buffs["Double Tap"] -= 1
+            twice_label = "双发"
+        elif card.kind == "skill" and self.buffs.get("Burst", 0) > 0:
+            self.buffs["Burst"] -= 1
+            twice_label = "爆发"
+        elif self.buffs.get("DuplicationPower", 0) > 0:
+            self.buffs["DuplicationPower"] -= 1
+            twice_label = "复制药水"
         self.resolve(card, target, chosen, paid)
         self.resolve_block_triggers()
         if self.hp > 0:
-            self._on_card_triggers(card, sharp_hide)
+            self._on_card_triggers(card, sharp_hide, choked_before)
             self.resolve_block_triggers()
-        if twice and self.hp > 0 and self.living():
+        if twice_label and self.hp > 0 and self.living():
             if self.pending or (target is not None and not self.enemies[target].hp):
-                self.wait("双发的第二次结算", opaque=True)
+                self.wait(f"{twice_label}的第二次结算", opaque=True)
             else:
-                self.trace.append("双发")
+                self.trace.append(twice_label)
                 sharp_hide2 = sum(
                     self.enemies[i].sharp_hide
                     for i in self.living()
                     if self.enemies[i].sharp_hide
                 )
+                choked_before2 = [
+                    (i, self.enemies[i].choked)
+                    for i in self.living()
+                    if self.enemies[i].choked > 0
+                ]
                 self.resolve(card, target, None, paid)
                 self.resolve_block_triggers()
                 if self.hp > 0:
-                    self._on_card_triggers(card, sharp_hide2)
+                    self._on_card_triggers(card, sharp_hide2, choked_before2)
                     self.resolve_block_triggers()
         if self.hp > 0:
             if rule_exhausts(card, self.buffs, self.relics):
@@ -1078,6 +1479,18 @@ class Resolution:
                 self.setup += _upgrade_value(c)
                 names.append(c.name)
             self.trace.append("升级" + "、".join(names) if names else "没有可升级手牌")
+        elif kind == "poison":
+            for i in targets:
+                self.apply_poison(i, potency)
+        elif kind == "cunning":
+            for _ in range(potency):
+                self.add_card(Card(0, "Shiv", 0, 1))
+            self.trace.append(f"手牌加入 {potency} 张升级小刀")
+        elif kind == "intangible":
+            self.buffs["IntangiblePlayer"] = (
+                self.buffs.get("IntangiblePlayer", 0) + potency
+            )
+            self.trace.append(f"无实体 +{potency}")
         self.resolve_block_triggers()
         if not self.living() and self.hp > 0:
             self.pending.clear()
@@ -1119,6 +1532,19 @@ class Resolution:
                 burn += c.rule["burn"][c.level]
         if "Constricted" in self.buffs:
             burn += self.buffs["Constricted"]
+        self.resolve_block_triggers()
+        if not self.living():
+            return 0
+        # Poison ticks at the start of the enemy's turn, BEFORE enemies execute their intents.
+        for i in list(self.living()):
+            e = self.enemies[i]
+            if e.hp > 0 and e.poison > 0:
+                tick = e.poison
+                self.lose_enemy_hp(i, tick, "中毒")
+                if self.enemies[i].hp > 0:
+                    self.enemies[i] = replace(
+                        self.enemies[i], poison=max(0, self.enemies[i].poison - 1)
+                    )
         self.resolve_block_triggers()
         if not self.living():
             return 0

@@ -113,8 +113,9 @@ public final class Probe {
         gameClass("cards.CardQueueItem").getConstructor(
                 gameClass("cards.AbstractCard"), gameClass("monsters.AbstractMonster"));
         gameClass("ui.buttons.EndTurnButton").getMethod("disable", boolean.class);
-        if (!Modifier.isPublic(gameClass("actions.GameActionManager").getField("cardQueue").getModifiers())) {
-            throw new AssertionError("cardQueue");
+        if (!Modifier.isPublic(gameClass("actions.GameActionManager").getField("cardQueue").getModifiers())
+                || !Modifier.isPublic(gameClass("actions.GameActionManager").getField("totalDiscardedThisTurn").getModifiers())) {
+            throw new AssertionError("GameActionManager fields");
         }
         gameClass("ui.panels.TopPanel").getMethod("destroyPotion", int.class);
         gameClass("relics.AbstractRelic").getMethod("onUsePotion");

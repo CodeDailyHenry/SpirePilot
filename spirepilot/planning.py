@@ -167,6 +167,14 @@ SHOP_RELICS = {
     "Chemical X": (79, "X 费牌效果 +2，有旋风斩时收益极高。"),
     "Orrery": (87, "连续提供 5 次选牌机会，快速成型。"),
     "Toolbox": (83, "每场开局三选一零费无色牌，提升首回合下限。"),
+    # Silent class relics
+    "Paper Crane": (102, "虚弱敌人的伤害降低从 25% 增至 40%，大幅提升猎人生存能力。"),
+    "Snake Skull": (92, "每次施加中毒额外 +1 层，显著强化毒系叠层速度。"),
+    "Tough Bandages": (96, "每次弃牌获 3 格挡，弃牌流顶配防线核心。"),
+    "Tingsha": (92, "每次弃牌随机打 3，弃牌循环直接转化为输出。"),
+    "The Specimen": (90, "中毒敌人死亡后毒层转移给存活目标，大幅提升毒流清群怪能力。"),
+    "TwistedFunnel": (88, "开战全体 4 层毒，直接破人工制品并启动毒系协同。"),
+    "Ninja Scroll": (84, "开局手牌增加 3 张小刀，配合精准/手里剑爆发强。"),
 }
 
 SHOP_POTIONS = {
@@ -197,6 +205,10 @@ SHOP_POTIONS = {
     "BlessingOfTheForge": (64, "本场临时升级当前全部手牌，单回合提质明显。"),
     "HeartOfIron": (68, "每回合末获 6 格挡，金属化长战表现极稳。"),
     "ElixirPotion": (56, "可主动消耗任意张手牌，适合清理状态或触发烧牌。"),
+    # Silent class potions
+    "Poison Potion": (66, "直接给予 6 层中毒，精英与首领战持续伤害极高。"),
+    "CunningPotion": (67, "生成 3 张升级小刀+，爆发与清小怪都非常灵活。"),
+    "GhostInAJar": (76, "获得 1 层无实体，硬抗致命爆发的顶级保命药水。"),
 }
 
 BOSS_RELICS = {
@@ -222,6 +234,10 @@ BOSS_RELICS = {
     "Black Star": (76, "精英掉落双倍遗物，前提是当前牌组有能力持续打精英。"),
     "SacredBark": (72, "药水效果翻倍，搭配药水腰带或白兽雕像时收益翻倍。"),
     "Tiny House": (68, "无负面综合小幅补强，但上限不及能量遗物与核心转换。"),
+    # Silent boss relics
+    "Ring of the Serpent": (84, "替换蛇之戒指，改为每回合额外多抽 1 张，长战续航稳定。"),
+    "WristBlade": (88, "所有零费攻击伤害 +4，小刀与零费攻击体系爆发极高。"),
+    "HoveringKite": (86, "每回合首次弃牌获得 1 能量，有杂技/早有准备/必备工具时近似免费能量遗物。"),
 }
 
 
@@ -251,6 +267,12 @@ def _boss_relic(kind, obj, ratio, plan, relics):
     if rid == "Sozu" and ("White Beast Statue" in relics or "Potion Belt" in relics):
         score -= 12
         text += "与现有药水遗物冲突。"
+    if rid == "WristBlade" and "shiv" in plan.focus:
+        score += 10
+        text += "完美契合小刀流，每张小刀直接 +4 伤害。"
+    if rid == "HoveringKite" and "discard" in plan.focus:
+        score += 10
+        text += "与现有弃牌体系契合，可稳定每回合产 1 能量。"
     return score, text
 
 
@@ -754,8 +776,9 @@ NOTES = {
 
 def _decide(data, strategy):
     scene = _text(data, "scene")
+    character = _text(data, "character")
     check_scene(
-        _text(data, "character"),
+        character,
         _number(data, "act", 1),
         scene,
         Unsupported,
@@ -769,7 +792,7 @@ def _decide(data, strategy):
     gold = _number(p, "gold", 0, 999999)
     deck = [_read_card(c) for c in _items(data, "deck", 150)]
     relics = {_text(r, "id") for r in _items(data, "relics", 128)}
-    plan = Plan(deck, relics, p["hp"], ratio, data["floor"], strategy)
+    plan = Plan(deck, relics, p["hp"], ratio, data["floor"], strategy, character)
     options = []
     ranked = []
     partial = False

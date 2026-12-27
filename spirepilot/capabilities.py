@@ -1,6 +1,12 @@
 """Declarative capability registry by character, act, scene, and run goal."""
 
-SUPPORTED_CHARACTERS = frozenset({"IRONCLAD"})
+SUPPORTED_CHARACTERS = frozenset({"IRONCLAD", "THE_SILENT"})
+CHARACTER_NAMES = {
+    "IRONCLAD": "铁甲战士",
+    "THE_SILENT": "静默猎手",
+    "DEFECT": "故障机器人",
+    "WATCHER": "观者",
+}
 SUPPORTED_ACTS = frozenset({1, 2, 3})
 SUPPORTED_SCENES = frozenset(
     {
@@ -28,14 +34,16 @@ GOALS = {
 
 def check_combat(character: str, act: int, unsupported_cls):
     if character not in SUPPORTED_CHARACTERS:
-        raise unsupported_cls(f"当前仅支持铁甲战士 · 收到 {character}")
+        supported = "、".join(CHARACTER_NAMES.get(c, c) for c in sorted(SUPPORTED_CHARACTERS))
+        raise unsupported_cls(f"当前仅支持{supported} · 收到 {character}")
     if act not in SUPPORTED_ACTS:
         raise unsupported_cls(f"当前支持第 1～3 章，暂不支持第 {act} 章")
 
 
 def check_scene(character: str, act: int, scene: str, unsupported_cls):
     if character not in SUPPORTED_CHARACTERS:
-        raise unsupported_cls(f"当前仅支持铁甲战士 · 收到 {character}")
+        supported = "、".join(CHARACTER_NAMES.get(c, c) for c in sorted(SUPPORTED_CHARACTERS))
+        raise unsupported_cls(f"当前仅支持{supported} · 收到 {character}")
     if act not in SUPPORTED_ACTS:
         raise unsupported_cls(f"当前支持第 1～3 章，暂不支持第 {act} 章")
     if scene not in SUPPORTED_SCENES:

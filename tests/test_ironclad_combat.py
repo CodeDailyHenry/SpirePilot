@@ -57,7 +57,11 @@ def test_uppercut_artifact_weak_then_vulnerable(sample):
 
 def test_unknown_combat_still_stops(sample):
     assert set(RULES) == {
-        k for k, v in CARDS.items() if not v.get("status") and not v.get("curse")
+        k
+        for k, v in CARDS.items()
+        if not v.get("status")
+        and not v.get("curse")
+        and v.get("color", "red") == "red"
     }
     with pytest.raises(Unsupported, match="手牌"):
         hand(sample, "ModdedCard")

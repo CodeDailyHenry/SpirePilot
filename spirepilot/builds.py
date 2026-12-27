@@ -1,25 +1,64 @@
-"""Evaluate one visible deck. No run state, predictions or combat simulation."""
+"""Evaluate one visible deck across supported characters. No run state or predictions."""
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from .ironclad import RULES
+from .ironclad import RULES as IRONCLAD_RULES
 from .model import CARDS, _number, _text
+from .silent import RULES as SILENT_RULES
 
 MODES = {"auto": "智能构筑", "prefer": "偏好流派", "lock": "锁定流派"}
-FOCUSES = {"strength": "力量", "exhaust": "烧牌", "block": "盾战"}
+FOCUSES = {
+    "strength": "力量",
+    "exhaust": "烧牌",
+    "block": "盾战",
+    "poison": "中毒",
+    "shiv": "小刀",
+    "discard": "弃牌",
+}
+CHARACTER_FOCUSES = {
+    "IRONCLAD": ("strength", "exhaust", "block"),
+    "THE_SILENT": ("poison", "shiv", "discard"),
+}
+CHARACTER_RULES = {
+    "IRONCLAD": IRONCLAD_RULES,
+    "THE_SILENT": SILENT_RULES,
+}
+RULES = IRONCLAD_RULES
+
 THEMES = {
+    # Ironclad
     "strength": {"source", "multi", "scale", "amplify", "temp", "heal"},
     "exhaust": {"burn", "payoff", "recover", "fuel"},
     "block": {"store", "double", "convert", "guard"},
+    # Silent
+    "poison": {"poison_src", "poison_payoff"},
+    "shiv": {"shiv_gen", "shiv_payoff"},
+    "discard": {"disc_out", "disc_payoff"},
 }
-RELIC_ROLES = {
-    "Vajra": ("source", "金刚杵"),
-    "Shuriken": ("source", "手里剑"),
-    "Dead Branch": ("payoff", "枯木树枝"),
-    "Charon's Ashes": ("payoff", "卡戎之灰"),
-    "Calipers": ("store", "外卡钳"),
+RELIC_ROLES_BY_CHAR = {
+    "IRONCLAD": {
+        "Vajra": ("source", "金刚杵"),
+        "Shuriken": ("source", "手里剑"),
+        "Dead Branch": ("payoff", "枯木树枝"),
+        "Charon's Ashes": ("payoff", "卡戎之灰"),
+        "Calipers": ("store", "外卡钳"),
+    },
+    "THE_SILENT": {
+        "Snake Skull": ("poison_src", "异蛇头骨"),
+        "TwistedFunnel": ("poison_src", "扭曲漏斗"),
+        "The Specimen": ("poison_payoff", "生物样本"),
+        "WristBlade": ("shiv_payoff", "袖剑"),
+        "Shuriken": ("shiv_payoff", "手里剑"),
+        "Kunai": ("shiv_payoff", "苦无"),
+        "Ornamental Fan": ("shiv_payoff", "折扇"),
+        "Ninja Scroll": ("shiv_gen", "忍者卷轴"),
+        "Tough Bandages": ("disc_payoff", "坚韧绷带"),
+        "Tingsha": ("disc_payoff", "铜钹"),
+        "HoveringKite": ("disc_payoff", "悬浮风筝"),
+    },
 }
+RELIC_ROLES = RELIC_ROLES_BY_CHAR["IRONCLAD"]
 UNREMOVABLE = {"AscendersBane", "CurseOfTheBell", "Necronomicurse"}
 
 
@@ -40,12 +79,26 @@ class Strategy:
         return MODES[self.mode] + (" · " + FOCUSES[self.focus] if self.focus else "")
 
 
-def roles_of(cid, level):
-    roles = set(RULES[cid].roles.split())
-    if level and cid == "Limit Break":
-        roles.discard("once")
-    if level and cid == "Warcry":
-        roles.add("draw")
+def focuses_for(character: str) -> dict[str, str]:
+    keys = CHARACTER_FOCUSES.get(character, CHARACTER_FOCUSES["IRONCLAD"])
+    return {k: FOCUSES[k] for k in keys}
+
+
+def rules_for(character: str) -> dict:
+    return CHARACTER_RULES.get(character, IRONCLAD_RULES)
+
+
+def roles_of(cid, level, character="IRONCLAD"):
+    rules = rules_for(character)
+    roles = set(rules[cid].roles.split())
+    if character == "IRONCLAD":
+        if level and cid == "Limit Break":
+            roles.discard("once")
+        if level and cid == "Warcry":
+            roles.add("draw")
+    elif character == "THE_SILENT":
+        if level and cid == "Calculated Gamble":
+            roles.discard("once")
     return roles
 
 
@@ -64,44 +117,63 @@ class Target:
 
 
 class Plan:
-    def __init__(self, deck, relics, hp, ratio, floor, strategy):
+    def __init__(self, deck, relics, hp, ratio, floor, strategy, character="IRONCLAD"):
+        self.character = character
+        self.rules = rules_for(character)
+        self.allowed_focuses = CHARACTER_FOCUSES.get(
+            character, CHARACTER_FOCUSES["IRONCLAD"]
+        )
         self.deck = deck
         self.hp = hp
         self.ratio = ratio
-        self.strategy = strategy
+        # If an external strategy focus belongs to another character, fall back to auto safely.
+        if strategy.focus and strategy.focus not in self.allowed_focuses:
+            self.strategy = Strategy("auto", None)
+        else:
+            self.strategy = strategy
         self.copies = Counter(c["id"] for c in deck)
         self.names = defaultdict(list)
         self.unknown = []
         for c in deck:
             cid = c["id"]
-            if cid not in RULES:
+            if cid not in self.rules:
                 if c["type"] != "CURSE":
                     self.unknown.append(c["name"])
                 continue
-            for role in roles_of(cid, c["upgrades"]):
-                self.names[role].append(RULES[cid].name)
-        for rid, (role, name) in RELIC_ROLES.items():
+            for role in roles_of(cid, c["upgrades"], character):
+                self.names[role].append(self.rules[cid].name)
+        for rid, (role, name) in RELIC_ROLES_BY_CHAR.get(character, {}).items():
             if rid in relics:
                 self.names[role].append(name)
-        if self.names["risk"]:
+        if character == "IRONCLAD" and self.names["risk"]:
             self.names["source"].extend(self.names["rupture"])
         self.count = Counter({role: len(items) for role, items in self.names.items()})
         n = self.count
-        if n["burn"]:
-            # Conditional draw/block counts only with an actual exhaust outlet.
-            n["draw"] += self.copies["Dark Embrace"]
-            n["defense"] += self.copies["Feel No Pain"]
-        # Corruption enables exhaust and triggers payoffs, but cannot count
-        # as both halves of a combo on its own.
-        triggers = n["burn"] - n["engine"] + n["once"] // 2
-        if n["payoff"]:
-            triggers += n["engine"]
-        # A second ordinary block card cannot by itself establish a block engine.
-        self.support = {
-            "strength": evidence(n["source"], n["multi"] + n["scale"] + n["amplify"]),
-            "exhaust": evidence(n["payoff"] + n["engine"], triggers),
-            "block": evidence(n["store"] + n["double"] + n["convert"], n["guard"]),
-        }
+        if character == "IRONCLAD":
+            if n["burn"]:
+                n["draw"] += self.copies["Dark Embrace"]
+                n["defense"] += self.copies["Feel No Pain"]
+            triggers = n["burn"] - n["engine"] + n["once"] // 2
+            if n["payoff"]:
+                triggers += n["engine"]
+            self.support = {
+                "strength": evidence(n["source"], n["multi"] + n["scale"] + n["amplify"]),
+                "exhaust": evidence(n["payoff"] + n["engine"], triggers),
+                "block": evidence(n["store"] + n["double"] + n["convert"], n["guard"]),
+            }
+        elif character == "THE_SILENT":
+            # Two independent poison sources already provide baseline poison evidence.
+            self.support = {
+                "poison": evidence(
+                    n["poison_src"],
+                    n["poison_payoff"] + max(0, n["poison_src"] - 1),
+                ),
+                "shiv": evidence(n["shiv_gen"], n["shiv_payoff"]),
+                "discard": evidence(n["disc_out"], n["disc_payoff"]),
+            }
+        else:
+            self.support = {k: 0 for k in self.allowed_focuses}
+
         self.gaps = {}
         for role, label, target in (
             ("attack", "前期输出", 2),
@@ -134,28 +206,41 @@ class Plan:
         )
 
     def summary(self):
+        role_map = {
+            "strength": ("source", "multi", "scale", "amplify"),
+            "exhaust": ("payoff", "burn", "fuel"),
+            "block": ("store", "double", "convert", "guard"),
+            "poison": ("poison_src", "poison_payoff"),
+            "shiv": ("shiv_gen", "shiv_payoff"),
+            "discard": ("disc_out", "disc_payoff"),
+        }
         groups = []
         keep = False
         for focus in self.focus:
-            names = self.components(
-                *{
-                    "strength": ("source", "multi", "scale", "amplify"),
-                    "exhaust": ("payoff", "burn", "fuel"),
-                    "block": ("store", "double", "convert", "guard"),
-                }[focus]
-            )
+            names = self.components(*role_map[focus])
             keep |= bool(names)
             groups.append(f"{FOCUSES[focus]} · {names or '等待核心组件'}")
         if not groups:
-            seeds = self.components("source", "payoff", "store", "multi", "burn")
+            if self.character == "THE_SILENT":
+                seeds = self.components("poison_src", "shiv_gen", "disc_payoff", "shiv_payoff")
+            else:
+                seeds = self.components("source", "payoff", "store", "multi", "burn")
             groups.append("方向未定 · " + (seeds or "先补基础能力"))
         missing = list(self.gaps.values())
-        if "strength" in self.focus and not self.count["source"]:
-            missing.append("力量来源")
-        if (self.count["payoff"] or "exhaust" in self.focus) and not self.count["burn"]:
-            missing.append("主动消耗")
-        if "block" in self.focus and not self.count["guard"]:
-            missing.append("大额格挡")
+        if self.character == "IRONCLAD":
+            if "strength" in self.focus and not self.count["source"]:
+                missing.append("力量来源")
+            if (self.count["payoff"] or "exhaust" in self.focus) and not self.count["burn"]:
+                missing.append("主动消耗")
+            if "block" in self.focus and not self.count["guard"]:
+                missing.append("大额格挡")
+        elif self.character == "THE_SILENT":
+            if "poison" in self.focus and not self.count["poison_src"]:
+                missing.append("上毒来源")
+            if "shiv" in self.focus and not self.count["shiv_gen"]:
+                missing.append("小刀来源")
+            if "discard" in self.focus and not self.count["disc_payoff"]:
+                missing.append("弃牌收益")
         gaps = "、".join(missing) or "基础能力齐备，注意精简"
         message = (
             (self.pivot + "\n" if self.pivot else "")
@@ -173,6 +258,28 @@ class Plan:
 
     def _synergy(self, roles):
         n = self.count
+        if self.character == "THE_SILENT":
+            if "poison_payoff" in roles:
+                if n["poison_src"]:
+                    return 30, f"配合{self.components('poison_src')}放大中毒输出。"
+                return -14, "缺少稳定上毒来源，单拿难以发挥。"
+            if "poison_src" in roles and (n["poison_payoff"] or n["poison_src"] >= 2):
+                return 18, f"与{self.components('poison_src', 'poison_payoff')}形成叠毒联动。"
+            if "shiv_payoff" in roles:
+                if n["shiv_gen"]:
+                    return 30, f"配合{self.components('shiv_gen')}的小刀高频触发收益。"
+                return -10, "缺少稳定小刀来源，暂时难放大收益。"
+            if "shiv_gen" in roles and n["shiv_payoff"]:
+                return 22, f"大量小刀可直接触发{self.components('shiv_payoff')}。"
+            if "disc_payoff" in roles:
+                if n["disc_out"] >= 2:
+                    return 28, f"配合{self.components('disc_out')}稳定触发弃牌收益。"
+                return -12, "主动弃牌手段不足，容易卡手。"
+            if "disc_out" in roles and n["disc_payoff"]:
+                return 20, f"弃牌可触发{self.components('disc_payoff')}。"
+            return 0, ""
+
+        # Ironclad synergy rules
         if roles & {"multi", "scale", "amplify", "heal"}:
             if n["source"]:
                 gain = "多段攻击逐段受益" if "multi" in roles else "提高力量收益"
@@ -221,10 +328,10 @@ class Plan:
     def reward(self, obj):
         cid = _text(obj, "id")
         level = _number(obj, "upgrades") if "upgrades" in obj else 0
-        rule = RULES.get(cid)
+        rule = self.rules.get(cid)
         if not rule or (level > 1 and cid != "Searing Blow"):
             return None
-        roles = roles_of(cid, level)
+        roles = roles_of(cid, level, self.character)
         synergy, link = self._synergy(roles)
         score = rule.value + synergy
         reason = ("已升级。" if level else "") + rule.effect(level) + link
@@ -245,7 +352,8 @@ class Plan:
             score -= 16
             reason += "同类功能已足，继续拿可能稀释核心。"
         if self.strategy.mode == "lock" and not matches:
-            foreign = any(roles & theme for theme in THEMES.values())
+            char_themes = [THEMES[f] for f in self.allowed_focuses]
+            foreign = any(roles & theme for theme in char_themes)
             if foreign and not ({"draw", "defense", "area"} & set(needed)):
                 score = min(score, 40)
                 reason += "偏离锁定方向，优先保留牌位。"
@@ -271,10 +379,10 @@ class Plan:
         cid, level = card["id"], card["upgrades"]
         if kind != "upgrade" and card["type"] == "CURSE":
             return 100, "优先清理诅咒，减少无效抽牌。"
-        if cid not in RULES:
+        if cid not in self.rules:
             return None
-        rule = RULES[cid]
-        roles = roles_of(cid, level)
+        rule = self.rules[cid]
+        roles = roles_of(cid, level, self.character)
         matches = self._matches(roles)
         focus = "、".join(FOCUSES[f] for f in matches)
         needed = [label for role, label in self.gaps.items() if role in roles]
@@ -287,16 +395,16 @@ class Plan:
             elif needed:
                 score += 8
                 reason += "补足" + "、".join(needed) + "。"
-            elif "starter" in roles and cid != "Bash":
+            elif "starter" in roles and cid not in {"Bash", "Neutralize"}:
                 reason += "基础牌提升有限。"
             return score, reason
         if matches:
             return None, f"保留{focus}核心，永久移出会削弱现有配合。"
-        if cid == "Strike_R":
-            if self.copies["Perfected Strike"]:
+        if cid in {"Strike_R", "Strike_G"}:
+            if cid == "Strike_R" and self.copies["Perfected Strike"]:
                 return 45, "删打击会降低完美打击的伤害，谨慎精简。"
             return 85 - 10 * level, "精简基础打击，提高关键牌上手率。"
-        if cid == "Defend_R":
+        if cid in {"Defend_R", "Defend_G"}:
             if "defense" in self.gaps:
                 return 54, "仍缺防守，移除后要补格挡。"
             return 72 - 10 * level, "已有其他防守，可精简基础牌。"

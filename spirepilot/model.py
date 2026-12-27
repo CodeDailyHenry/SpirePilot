@@ -160,6 +160,18 @@ RELICS = {
     "Velvet Choker",
     "WarpedTongs",
     "White Beast Statue",
+    # Silent class relics (verified via desktop-1.0.jar)
+    "Ring of the Snake",
+    "Ring of the Serpent",
+    "WristBlade",
+    "Paper Crane",
+    "Snake Skull",
+    "HoveringKite",
+    "Tough Bandages",
+    "Tingsha",
+    "The Specimen",
+    "TwistedFunnel",
+    "Ninja Scroll",
 }
 ENEMIES = {
     # Act I (Exordium: 25)
@@ -291,6 +303,20 @@ PLAYER_EXTRA_POWERS = {
     "Sadistic",
     "TheBomb",
     "Surrounded",
+    # Silent player powers (verified via desktop-1.0.jar)
+    "Accuracy",
+    "After Image",
+    "Thousand Cuts",
+    "Envenom",
+    "Noxious Fumes",
+    "Infinite Blades",
+    "Retain Cards",
+    "Burst",
+    "Wraith Form v2",
+    "Tools Of The Trade",
+    "Draw Card",
+    "Night Terror",
+    "DuplicationPower",
 }
 ENEMY_POWERS = {
     "Strength",
@@ -328,6 +354,11 @@ ENEMY_POWERS = {
     "Compulsive",
     "Thorns",
     "Generic Strength Up Power",
+    # Silent enemy powers (verified via desktop-1.0.jar)
+    "Poison",
+    "Choked",
+    "CorpseExplosionPower",
+    "Shackled",
 }
 
 
@@ -429,6 +460,9 @@ class Enemy:
     compulsive: bool = False
     thorns: int = 0
     barricade: bool = False
+    poison: int = 0
+    choked: int = 0
+    corpse_explosion: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -469,6 +503,9 @@ class State:
     setup: int = 0
     max_hp_gain: int = 0
     time_warp_ended: bool = False
+    attacks_played: int = 0
+    discarded_this_turn: int = 0
+    kite_used: bool = False
 
     def has_relic(self, rid: str) -> bool:
         return any(name == rid for name, _ in self.relics)
@@ -480,15 +517,19 @@ class State:
         return None
 
 
-def intent_damage(base, weak, vulnerable, odd_mushroom=False):
+def intent_damage(base, weak, vulnerable, odd_mushroom=False, paper_crane=False):
+    weak_num = 12 if (weak and paper_crane) else (15 if weak else 20)
     vuln_num = 5 if (vulnerable and odd_mushroom) else (6 if vulnerable else 4)
-    return max(0, base) * (3 if weak else 4) * vuln_num // 16
+    return max(0, base) * weak_num * vuln_num // 80
 
 
-def attack_damage(base, weak, vulnerable, paper_frog=False, pen_nib=False):
+def attack_damage(
+    base, weak, vulnerable, paper_frog=False, pen_nib=False, double_damage=False
+):
     num = (
         max(0, base)
         * (2 if pen_nib else 1)
+        * (2 if double_damage else 1)
         * (3 if weak else 4)
         * (7 if (vulnerable and paper_frog) else 6 if vulnerable else 4)
     )
@@ -525,7 +566,11 @@ def _powers(obj, allowed):
     for key in values:
         if key not in allowed:
             raise Unsupported(f"暂未支持状态 · {key}")
-        low = -999 if key in {"Strength", "Dexterity", "DexLoss"} else 0
+        low = (
+            -999
+            if key in {"Strength", "Dexterity", "DexLoss", "Wraith Form v2"}
+            else 0
+        )
         if key in {
             "Barricade",
             "Corruption",
@@ -547,7 +592,7 @@ def _powers(obj, allowed):
     return values
 
 
-def _enemy(obj, vulnerable, odd_mushroom=False):
+def _enemy(obj, vulnerable, odd_mushroom=False, paper_crane=False):
     kind = _text(obj, "id")
     if kind not in ENEMIES:
         raise Unsupported(f"暂未支持敌人 · {kind}")
@@ -566,16 +611,18 @@ def _enemy(obj, vulnerable, odd_mushroom=False):
     # Preserve the displayed value exactly. Inverting rounded Weak damage may
     # yield two possibilities, so flag subsequent changes to that intent.
     weak = powers.get("Weakened", 0)
+    weak_num = 12 if (weak and paper_crane) else (15 if weak else 20)
     vuln_num = 5 if (vulnerable and odd_mushroom) else (6 if vulnerable else 4)
-    mult = (3 if weak else 4) * vuln_num
-    base = (damage * 16 + mult - 1) // mult
+    mult = weak_num * vuln_num
+    base = (damage * 80 + mult - 1) // mult
     ambiguous = (
-        intent_damage(base, weak, vulnerable, odd_mushroom) != damage
-        or intent_damage(base + 1, weak, vulnerable, odd_mushroom) == damage
+        intent_damage(base, weak, vulnerable, odd_mushroom, paper_crane) != damage
+        or intent_damage(base + 1, weak, vulnerable, odd_mushroom, paper_crane)
+        == damage
     )
     if "attack_base" in obj:
         base = _number(obj, "attack_base")
-        if intent_damage(base, weak, vulnerable, odd_mushroom) != damage:
+        if intent_damage(base, weak, vulnerable, odd_mushroom, paper_crane) != damage:
             raise Unsupported("攻击基础值与面板不符")
         ambiguous = False
     hp = _number(obj, "hp", 1)
@@ -619,6 +666,9 @@ def _enemy(obj, vulnerable, odd_mushroom=False):
         "Compulsive" in powers,
         powers.get("Thorns", 0),
         "Barricade" in powers,
+        powers.get("Poison", 0),
+        powers.get("Choked", 0),
+        powers.get("CorpseExplosionPower", 0),
     )
 
 
@@ -642,7 +692,7 @@ def _parse(obj):
         if key not in base_powers:
             if not amount:
                 raise Unsupported(f"状态层数异常 · {key}")
-            buffs[key] = max(1, amount)
+            buffs[key] = amount if key == "Wraith Form v2" else max(1, amount)
     if "Combust" in powers:
         total = powers["Combust"]
         # Each active copy deals 5 or 7. Never assume one life for a stack.
@@ -682,11 +732,13 @@ def _parse(obj):
         else:
             cost = _number(item, "cost", -2 if CARDS[cid].get("unplayable") else 0, 999)
         level = _number(item, "upgrades", 0, 100 if cid == "Searing Blow" else 1)
-        rampage = (
-            _number(item, "base_damage", 8) - 8
-            if cid == "Rampage" and "base_damage" in item
-            else 0
-        )
+        if cid == "Rampage" and "base_damage" in item:
+            rampage = _number(item, "base_damage", 8) - 8
+        elif cid == "Glass Knife" and "base_damage" in item:
+            default_gk = CARDS[cid]["damage"][min(level, 1)]
+            rampage = _number(item, "base_damage", 0) - default_gk
+        else:
+            rampage = 0
         card = Card(slot, cid, cost, level, rampage)
         for stat in ("damage", "block"):
             field = "base_" + stat
@@ -720,7 +772,11 @@ def _parse(obj):
             potions.append(Potion(slot, pid, name, potency, usable, target_required))
     vulnerable = bool(powers.get("Vulnerable"))
     odd_mushroom = any(r == "Odd Mushroom" for r, _ in relics)
-    enemies = tuple(_enemy(e, vulnerable, odd_mushroom) for e in _items(obj, "enemies", 5))
+    paper_crane = any(r == "Paper Crane" for r, _ in relics)
+    enemies = tuple(
+        _enemy(e, vulnerable, odd_mushroom, paper_crane)
+        for e in _items(obj, "enemies", 5)
+    )
     if not enemies:
         raise Unsupported("没有存活敌人")
     strikes = sum(1 for c in hand if c.rule.get("strike"))
@@ -731,6 +787,14 @@ def _parse(obj):
     relic_tuple = tuple(relics)
     red_skull_active = any(r == "Red Skull" for r, _ in relic_tuple) and (
         hp <= player["max_hp"] // 2
+    )
+    attacks_played = (
+        _number(obj, "attacks_played", 0, 999) if "attacks_played" in obj else 0
+    )
+    discarded_this_turn = (
+        _number(obj, "discarded_this_turn", 0, 999)
+        if "discarded_this_turn" in obj
+        else 0
     )
     return State(
         hp,
@@ -761,6 +825,9 @@ def _parse(obj):
         red_skull_active,
         0,
         tuple(potions),
+        attacks_played=attacks_played,
+        discarded_this_turn=discarded_this_turn,
+        kite_used=discarded_this_turn > 0,
     )
 
 

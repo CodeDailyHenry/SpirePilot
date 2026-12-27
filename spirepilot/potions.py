@@ -64,6 +64,10 @@ POTIONS = {
     "GamblersBrew": PotionRule("赌徒特酿", "self", "gamble", 480, 380),
     "SneckoOil": PotionRule("异蛇之油", "self", "snecko", 500, 400),
     "BlessingOfTheForge": PotionRule("锻造祝福", "self", "upgrade_hand", 480, 360),
+    # Silent class potions (verified via desktop-1.0.jar)
+    "Poison Potion": PotionRule("毒药水", "one", "poison", 440, 340),
+    "CunningPotion": PotionRule("狡诈药水", "self", "cunning", 450, 350),
+    "GhostInAJar": PotionRule("罐装幽灵", "self", "intangible", 580, 320),
 }
 
 

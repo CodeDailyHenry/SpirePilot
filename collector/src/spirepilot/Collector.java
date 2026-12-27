@@ -45,7 +45,7 @@ public final class Collector implements PostUpdateSubscriber {
     private boolean loggedError;
 
     public static void initialize() {
-        DebugLog.log("INIT SpirePilot Mod v0.4.1");
+        DebugLog.log("INIT SpirePilot Mod v0.4.2");
         Collector collector = new Collector();
         BaseMod.subscribe(collector);
         BaseMod.subscribe(collector.hud);
@@ -389,6 +389,12 @@ public final class Collector implements PostUpdateSubscriber {
         obj.addProperty("exhume_count", retrievable);
         obj.addProperty("strike_count", com.megacrit.cardcrawl.cards.red.PerfectedStrike.countCards());
         obj.addProperty("cards_played", AbstractDungeon.actionManager.cardsPlayedThisTurn.size());
+        int attacksPlayed = 0;
+        for (AbstractCard played : AbstractDungeon.actionManager.cardsPlayedThisTurn) {
+            if (played.type == AbstractCard.CardType.ATTACK) attacksPlayed++;
+        }
+        obj.addProperty("attacks_played", attacksPlayed);
+        obj.addProperty("discarded_this_turn", GameActionManager.totalDiscardedThisTurn);
 
         JsonArray potions = new JsonArray();
         for (int i = 0; i < player.potions.size(); i++) {

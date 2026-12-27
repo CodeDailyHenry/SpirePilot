@@ -85,7 +85,7 @@ def test_stop_when_unplayable_and_mark_limited(sample):
     "change",
     [
         lambda s: s.update(act=4),
-        lambda s: s.update(character="THE_SILENT"),
+        lambda s: s.update(character="UNKNOWN_MOD_CHAR"),
         lambda s: s["hand"][0].update(id="UnknownModCard"),
         lambda s: s["relics"][0].update(id="Runic Dome"),
         lambda s: s["enemies"][0].update(powers={"UnknownEnemyPower": 3}),

@@ -33,7 +33,11 @@ def reward(deck, offers):
 def test_coverage_is_independent_of_battle_rules():
     assert len(RULES) == 75
     assert {
-        k for k, v in CARDS.items() if not v.get("status") and not v.get("curse")
+        k
+        for k, v in CARDS.items()
+        if not v.get("status")
+        and not v.get("curse")
+        and v.get("color", "red") == "red"
     } == set(RULES)
     assert CARDS["Combust"]["buff"] == [5, 7]
     assert CARDS["Flame Barrier"]["block"] == [12, 16]

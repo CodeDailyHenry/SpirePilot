@@ -127,6 +127,8 @@ def legal(
                 forbid_clash or any(c.kind != "attack" for c in state.hand)
             ):
                 continue
+            if card.id == "Grand Finale" and state.draw_count != 0:
+                continue
             if card.rule.get("target") == "one":
                 for target in targets:
                     yield Action(card.slot, target)
@@ -211,11 +213,17 @@ def _long_term_setup(state: State, turn: Resolution, incoming: int, damage: int)
     perm_dex = (turn.dexterity - dex_loss) - state.initial_dexterity
     setup += perm_dex * (165 if long_fight and perm_dex > 0 else 30)
 
-    # Surviving enemies: permanent disarm, stripped artifact, split HP reduction, carry debuffs.
+    # Surviving enemies: permanent disarm, stripped artifact, split HP reduction, carry debuffs, poison.
     for i, e in enumerate(turn.enemies):
         if not e.hp:
             continue
         setup += e.disarmed * 30 + e.stripped * 22
+        if e.poison > 0:
+            # Remaining poison after this turn's tick continues ticking over future turns.
+            future_poison = e.poison * (e.poison + 1) // 2
+            setup += min(future_poison, e.hp) * 6
+        if e.corpse_explosion > 0 and len(turn.living()) > 1:
+            setup += 55
         if e.split and e.max_hp > 0 and e.hp * 2 <= e.max_hp:
             setup += (e.max_hp // 2 - e.hp) * 6
         init_v, init_w = state.initial_debuffs[i]
@@ -275,10 +283,37 @@ def _long_term_setup(state: State, turn: Resolution, incoming: int, damage: int)
             setup += delta * 10
         elif key == "Rupture":
             setup += delta * 50
+        # Silent long-term powers & next-turn buffs
+        elif key == "After Image":
+            setup += delta * (135 if long_fight else 85)
+        elif key == "Accuracy":
+            setup += delta * (18 if long_fight else 12)
+        elif key == "Noxious Fumes":
+            setup += delta * (48 if long_fight else 28)
+        elif key == "Thousand Cuts":
+            setup += delta * (55 if long_fight else 30)
+        elif key == "Envenom":
+            setup += delta * (90 if long_fight else 45)
+        elif key == "Infinite Blades":
+            setup += delta * (65 if long_fight else 40)
+        elif key == "Retain Cards":
+            setup += delta * (70 if long_fight else 40)
+        elif key == "Tools Of The Trade":
+            setup += delta * (75 if long_fight else 40)
+        elif key == "IntangiblePlayer":
+            setup += delta * (150 if long_fight else 110)
+        elif key == "Phantasmal":
+            setup += delta * 68
+        elif key == "Next Turn Block":
+            setup += min(delta, 40) * 14
+        elif key == "Energized":
+            setup += min(delta, 6) * 42
+        elif key == "Draw Card":
+            setup += min(delta, 6) * 32
 
     # Retained block into next turn.
     spare_block = max(0, turn.block - incoming)
-    if "Barricade" in turn.buffs:
+    if "Barricade" in turn.buffs or "Blur" in turn.buffs:
         setup += min(spare_block, 50) * 12
     elif state.has_relic("Calipers"):
         kept = max(0, spare_block - 15)
