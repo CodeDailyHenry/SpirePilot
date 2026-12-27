@@ -36,6 +36,7 @@ public final class Probe {
             {"events.exordium.ScrapOoze", "screenNum", "dmg", "relicObtainChance"},
             {"events.exordium.Sssserpent", "screen"},
             {"events.exordium.GoopPuddle", "screen"},
+            {"ui.buttons.EndTurnButton", "hb"},
         };
         for (String[] entry : fields) {
             Class<?> cls = gameClass(entry[0]);
@@ -56,6 +57,18 @@ public final class Probe {
         potion.getMethod("getPotency");
         potion.getMethod("canUse");
         gameClass("potions.PotionSlot");
+        if (!Modifier.isPublic(gameClass("helpers.ImageMaster").getField("WHITE_SQUARE_IMG").getModifiers())) {
+            throw new AssertionError("WHITE_SQUARE_IMG");
+        }
+        if (!Modifier.isPublic(gameClass("helpers.FontHelper").getField("tipHeaderFont").getModifiers())
+                || !Modifier.isPublic(gameClass("helpers.FontHelper").getField("tipBodyFont").getModifiers())) {
+            throw new AssertionError("FontHelper tip fonts");
+        }
+        if (!Modifier.isPublic(gameClass("cards.AbstractCard").getField("hb").getModifiers())
+                || !Modifier.isPublic(gameClass("core.AbstractCreature").getField("hb").getModifiers())
+                || !Modifier.isPublic(potion.getField("hb").getModifiers())) {
+            throw new AssertionError("Hitbox fields");
+        }
         for (String type : new String[]{"NeowRewardType", "NeowRewardDrawback"}) {
             for (Field field : gameClass("neow.NeowReward$" + type).getDeclaredFields()) {
                 if (field.isEnumConstant()) System.out.println(type + " " + field.getName());
@@ -82,6 +95,9 @@ public final class Probe {
             }
             String json = new String(Files.readAllBytes(Paths.get(args[1])), StandardCharsets.UTF_8);
             JsonObject state = new JsonParser().parse(json).getAsJsonObject();
+            // Simulate raw monster array where index 0 already died, so alive enemy 1 is raw index 1!
+            int[] rawIndices = new int[]{1, 2, 3};
+            ActionCatalog catalog = ActionCatalog.buildFromSnapshotForTest("combat-1", state, rawIndices);
             BridgeClient client = new BridgeClient(tcpPort);
             try {
                 long deadline = System.currentTimeMillis() + 5000;
@@ -89,17 +105,52 @@ public final class Probe {
                     Thread.sleep(25);
                 }
                 if (!client.isConnected()) throw new AssertionError("Bridge failed to connect");
-                client.requestDecision("probe-run", 1, "combat-1", state, null);
+                client.requestDecision("probe-run", 1, "combat-1", state, catalog.toWire());
                 while (client.latestResponse() == null && System.currentTimeMillis() < deadline) {
                     Thread.sleep(25);
                 }
                 JsonObject resp = client.latestResponse();
                 if (resp == null) throw new AssertionError("No decision_response received");
+                String topActionId = resp.getAsJsonArray("ranked").get(0)
+                        .getAsJsonObject().get("action_id").getAsString();
+                ActionCatalog.Binding binding = catalog.get(topActionId);
+                if (binding == null) throw new AssertionError("Top action not found in catalog: " + topActionId);
+                resp.addProperty("resolved_card_id", binding.cardId);
+                resp.addProperty("resolved_card_uuid", binding.cardUuid);
+                resp.addProperty("resolved_raw_monster_index", binding.rawMonsterIndex);
                 System.out.write((resp.toString() + "\n").getBytes(StandardCharsets.UTF_8));
                 System.out.flush();
             } finally {
                 client.close();
             }
+            return;
+        }
+        if (args[0].equals("--catalog")) {
+            String json = new String(Files.readAllBytes(Paths.get(args[1])), StandardCharsets.UTF_8);
+            JsonObject state = new JsonParser().parse(json).getAsJsonObject();
+            // Assign distinct UUIDs to two duplicate Strike_R cards (indices 1 and 3) and swap them.
+            com.google.gson.JsonArray hand = state.getAsJsonArray("hand");
+            hand.get(1).getAsJsonObject().addProperty("uuid", "uuid-strike-alpha");
+            hand.get(3).getAsJsonObject().addProperty("uuid", "uuid-strike-beta");
+            ActionCatalog catA = ActionCatalog.buildFromSnapshotForTest("c-1", state, new int[]{1});
+            com.google.gson.JsonArray swapped = new com.google.gson.JsonArray();
+            swapped.add(hand.get(0));
+            swapped.add(hand.get(3));
+            swapped.add(hand.get(2));
+            swapped.add(hand.get(1));
+            swapped.add(hand.get(4));
+            state.add("hand", swapped);
+            ActionCatalog catB = ActionCatalog.buildFromSnapshotForTest("c-2", state, new int[]{1});
+            ActionCatalog.Binding a2 = catA.get("a2");
+            ActionCatalog.Binding b2 = catB.get("a2");
+            if (a2 == null || b2 == null) throw new AssertionError("Missing catalog bindings");
+            if (!"uuid-strike-alpha".equals(a2.cardUuid) || !"uuid-strike-beta".equals(b2.cardUuid)) {
+                throw new AssertionError("Reordered duplicate cards collided: " + a2.cardUuid + " vs " + b2.cardUuid);
+            }
+            if (a2.rawMonsterIndex != 1 || b2.rawMonsterIndex != 1) {
+                throw new AssertionError("Dead-enemy raw index offset broken");
+            }
+            System.out.println("CATALOG_OK " + a2.cardUuid + " " + b2.cardUuid + " raw=" + a2.rawMonsterIndex);
             return;
         }
         String json = new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8);

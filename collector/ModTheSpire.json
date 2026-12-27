@@ -3,7 +3,7 @@
   "name": "SpirePilot",
   "author_list": ["SpirePilot"],
   "description": "Read-only local decisions and combat snapshots for SpirePilot. No game commands.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "sts_version": "12-18-2022",
   "mts_version": "3.30.0",
   "dependencies": ["basemod"]

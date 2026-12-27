@@ -2,6 +2,8 @@ package spirepilot;
 
 import basemod.BaseMod;
 import basemod.interfaces.PostUpdateSubscriber;
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Input;
 import com.evacipated.cardcrawl.modthespire.lib.SpireInitializer;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -27,6 +29,7 @@ import java.util.UUID;
 public final class Collector implements PostUpdateSubscriber {
     private final Publisher publisher = new Publisher();
     private final BridgeClient bridge = new BridgeClient();
+    private final HudRenderer hud = new HudRenderer();
     private JsonObject observed;
     private long lastSample;
     private int playerIdentity;
@@ -34,16 +37,22 @@ public final class Collector implements PostUpdateSubscriber {
     private int bridgeVersion;
     private String lastBridgePhase = "";
     private JsonObject lastBridgeState;
+    private ActionCatalog currentCatalog;
     private int lastBridgeEpoch;
     private Field multi, count, combustCost;
     private boolean loggedError;
 
     public static void initialize() {
-        BaseMod.subscribe(new Collector());
+        Collector collector = new Collector();
+        BaseMod.subscribe(collector);
+        BaseMod.subscribe(collector.hud);
     }
 
     @Override
     public void receivePostUpdate() {
+        if (Gdx.input != null && Gdx.input.isKeyJustPressed(Input.Keys.F8)) {
+            hud.toggleVisible();
+        }
         long now = System.currentTimeMillis();
         try {
             String phase = phase();
@@ -54,6 +63,8 @@ public final class Collector implements PostUpdateSubscriber {
                 syncBridgeInvalid(phase);
                 return;
             }
+            // Refresh HUD with latest matching decision even between sample ticks.
+            refreshHud(!choice);
             if (now >= lastSample && now - lastSample < (choice ? 90 : 45)) return;
             lastSample = now;
             JsonObject state = choice ? Choices.capture(AbstractDungeon.getCurrRoom()) : snapshot();
@@ -71,7 +82,8 @@ public final class Collector implements PostUpdateSubscriber {
                 observed = state;
             } else {
                 publisher.publish("ready", state, now);
-                syncBridgeReady(state);
+                syncBridgeReady(state, choice);
+                refreshHud(!choice);
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             observed = null;
@@ -85,6 +97,8 @@ public final class Collector implements PostUpdateSubscriber {
     }
 
     private void syncBridgeInvalid(String phase) {
+        currentCatalog = null;
+        hud.clear("idle".equals(phase) ? "" : ("busy".equals(phase) ? "结算中…" : ""));
         if (lastBridgeState != null || !phase.equals(lastBridgePhase)) {
             bridgeVersion++;
             lastBridgePhase = phase;
@@ -93,7 +107,7 @@ public final class Collector implements PostUpdateSubscriber {
         }
     }
 
-    private void syncBridgeReady(JsonObject state) {
+    private void syncBridgeReady(JsonObject state, boolean choice) {
         int epoch = bridge.connectionEpoch();
         boolean reconnected = bridge.isConnected() && epoch != lastBridgeEpoch;
         if (!state.equals(lastBridgeState) || reconnected) {
@@ -106,8 +120,24 @@ public final class Collector implements PostUpdateSubscriber {
             String scene = state.has("scene") ? state.get("scene").getAsString() : "combat";
             String decisionId = scene + "-" + bridgeVersion;
             String runId = state.has("run") ? state.get("run").getAsString() : run;
-            bridge.requestDecision(runId, bridgeVersion, decisionId, state, null);
+            currentCatalog = choice
+                    ? ActionCatalog.buildChoice(decisionId, state)
+                    : ActionCatalog.buildCombat(decisionId);
+            bridge.requestDecision(runId, bridgeVersion, decisionId, state, currentCatalog.toWire());
         }
+    }
+
+    private void refreshHud(boolean combatReady) {
+        if (!bridge.isConnected()) {
+            hud.clear("未连接本地决策服务");
+            return;
+        }
+        JsonObject resp = bridge.latestResponse();
+        if (currentCatalog == null || resp == null) {
+            hud.clear(currentCatalog == null ? "" : "计算中…");
+            return;
+        }
+        hud.update(currentCatalog, resp, combatReady);
     }
 
     private String phase() {

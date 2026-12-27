@@ -64,8 +64,21 @@ def test_java_tcp_bridge_to_python(java_probe, tmp_path):
         assert resp["decision_id"] == "combat-1"
         assert resp["ranked"][0]["kind"] == "PLAY_CARD"
         assert resp["ranked"][0]["preview"]["enemy_hp_after_plan"] == 29
+        assert resp["resolved_card_id"] == "Uppercut"
+        assert resp["resolved_raw_monster_index"] == 1
     finally:
         server.stop_background()
+
+
+def test_java_action_catalog_identity_and_dead_monster_offset(java_probe):
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    output = subprocess.check_output(
+        [*java_probe, "--catalog", str(examples / "uppercut_v64.json")],
+        timeout=10,
+        encoding="utf-8",
+    )
+    assert output.strip().startswith("CATALOG_OK ")
+    assert "raw=1" in output
 
 
 def test_installed_game_choice_fields_and_neow_types(java_probe):
