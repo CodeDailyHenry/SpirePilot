@@ -56,7 +56,9 @@ def test_uppercut_artifact_weak_then_vulnerable(sample):
 
 
 def test_unknown_combat_still_stops(sample):
-    assert set(RULES) == {k for k, v in CARDS.items() if not v.get("unplayable")}
+    assert set(RULES) == {
+        k for k, v in CARDS.items() if not v.get("status") and not v.get("curse")
+    }
     with pytest.raises(Unsupported, match="手牌"):
         hand(sample, "ModdedCard")
 
@@ -617,3 +619,354 @@ def test_feed_kill_and_exhaust_targeting_priority(sample):
         dict(id="Wound", cost=-2, upgrades=0),
     ]
     assert search(parse_state(sample)).best.steps[0].action == Action(1, choice=3)
+
+
+def test_fungi_beast_example_and_spore_cloud_vulnerable(sample):
+    raw = json.loads(
+        (Path(__file__).parents[1] / "examples/fungi_beast.json").read_text(
+            encoding="utf8"
+        )
+    )
+    result = search(parse_state(raw))
+    assert result.best.steps
+
+    # Killing one FungiBeast applies Vulnerable and bumps the other's attack 6 -> 9.
+    raw["enemies"][0].pop("attack_base", None)
+    raw["enemies"][0].update(hp=6, intent="BUFF", damage=0, hits=0)
+    raw["enemies"][1].update(hp=26, intent="ATTACK", damage=6, hits=1, attack_base=6)
+    raw["hand"] = [dict(id="Strike_R", cost=1, upgrades=0)]
+    step = apply(parse_state(raw), Action(1, 1))
+    assert step.state.vulnerable and step.state.enemies[1].incoming == 9
+
+    # Player Artifact blocks Spore Cloud Vulnerable.
+    raw["player"]["powers"] = {"Artifact": 1}
+    step = apply(parse_state(raw), Action(1, 1))
+    assert not step.state.vulnerable and step.state.enemies[1].incoming == 6
+
+
+def test_slime_split_and_slimed_status(sample):
+    sample["player"].update(hp=70, max_hp=80, energy=2, powers={})
+    sample["enemies"] = [
+        dict(
+            id="AcidSlime_L",
+            name="大型酸液史莱姆",
+            hp=40,
+            max_hp=68,
+            block=0,
+            intent="ATTACK",
+            damage=16,
+            hits=1,
+            attack_base=16,
+            powers={"Split": -1},
+        )
+    ]
+    sample["hand"] = [dict(id="Strike_R", cost=1, upgrades=0)]
+    step = apply(parse_state(sample), Action(1, 1))
+    assert step.state.enemies[0].hp == 34
+    assert step.state.enemies[0].incoming == 0
+    assert any("分裂" in ev for ev in step.played.events)
+
+    # Already-splitting SlimeBoss with UNKNOWN intent is valid.
+    sample["enemies"][0].pop("attack_base", None)
+    sample["enemies"][0].update(
+        id="SlimeBoss", name="史莱姆老大", hp=60, max_hp=140, intent="UNKNOWN", damage=0, hits=0
+    )
+    assert parse_state(sample).enemies[0].split
+
+    # Slimed is playable (1 cost), exhausts, triggers Feel No Pain, ignored by Corruption/Nob.
+    sample["enemies"] = [
+        dict(
+            id="GremlinNob",
+            name="地精大块头",
+            hp=80,
+            max_hp=80,
+            block=0,
+            intent="ATTACK",
+            damage=14,
+            hits=1,
+            attack_base=14,
+            powers={"Anger": 2},
+        )
+    ]
+    sample["player"].update(
+        energy=1, powers={"Feel No Pain": 3, "Corruption": -1}
+    )
+    sample["hand"] = [dict(id="Slimed", cost=1, upgrades=0)]
+    step = apply(parse_state(sample), Action(1))
+    assert (step.played.cost, step.state.block, step.state.enemies[0].incoming) == (
+        1,
+        3,
+        14,
+    )
+
+
+def test_gremlins_nob_lagavulin_guardian_hexaghost_and_burning_elite(sample):
+    sample["player"].update(hp=70, max_hp=80, energy=3, powers={})
+    # GremlinNob Anger triggers on Skill cards.
+    sample["enemies"] = [
+        dict(
+            id="GremlinNob",
+            name="地精大块头",
+            hp=80,
+            max_hp=80,
+            block=0,
+            intent="ATTACK",
+            damage=14,
+            hits=1,
+            attack_base=14,
+            powers={"Anger": 3},
+        )
+    ]
+    sample["hand"] = [dict(id="Defend_R", cost=1, upgrades=0)]
+    step = apply(parse_state(sample), Action(1))
+    assert step.state.enemies[0].incoming == 17
+
+    # GremlinWarrior Angry triggers on unblocked attack damage.
+    sample["enemies"] = [
+        dict(
+            id="GremlinWarrior",
+            name="狂怒地精",
+            hp=20,
+            max_hp=20,
+            block=0,
+            intent="ATTACK",
+            damage=4,
+            hits=1,
+            attack_base=4,
+            powers={"Angry": 2},
+        ),
+        dict(
+            id="GremlinWizard",
+            name="法师地精",
+            hp=22,
+            max_hp=22,
+            block=0,
+            intent="UNKNOWN",
+            damage=0,
+            hits=0,
+            powers={},
+        ),
+    ]
+    sample["hand"] = [dict(id="Strike_R", cost=1, upgrades=0)]
+    step = apply(parse_state(sample), Action(1, 1))
+    assert step.state.enemies[0].incoming == 6
+
+    # Lagavulin SLEEP + Metallicize wakes into STUN on HP damage.
+    sample["enemies"] = [
+        dict(
+            id="Lagavulin",
+            name="乐加维林",
+            hp=112,
+            max_hp=112,
+            block=8,
+            intent="SLEEP",
+            damage=0,
+            hits=0,
+            powers={"Metallicize": 8},
+        )
+    ]
+    sample["hand"] = [dict(id="Bash", cost=2, upgrades=0), dict(id="Strike_R", cost=1, upgrades=0)]
+    s1 = apply(parse_state(sample), Action(1, 1)).state
+    assert s1.enemies[0].intent == "SLEEP" and s1.enemies[0].block == 0
+    s2 = apply(s1, Action(2, 1)).state
+    assert s2.enemies[0].intent == "STUN" and s2.enemies[0].metallicize == 0
+
+    # TheGuardian Mode Shift cancels attack and grants 20 block; Sharp Hide damages on Attack.
+    sample["enemies"] = [
+        dict(
+            id="TheGuardian",
+            name="守护者",
+            hp=200,
+            max_hp=240,
+            block=0,
+            intent="ATTACK",
+            damage=32,
+            hits=1,
+            attack_base=32,
+            powers={"Mode Shift": 12},
+        )
+    ]
+    sample["hand"] = [dict(id="Bludgeon", cost=3, upgrades=0)]
+    step = apply(parse_state(sample), Action(1, 1))
+    assert (step.state.enemies[0].incoming, step.state.enemies[0].block) == (0, 20)
+
+    sample["enemies"][0].pop("attack_base", None)
+    sample["enemies"][0].update(
+        intent="DEFEND_BUFF", damage=0, hits=0, powers={"Sharp Hide": 3}
+    )
+    sample["hand"] = [
+        dict(id="Strike_R", cost=1, upgrades=0),
+        dict(id="Defend_R", cost=1, upgrades=0),
+    ]
+    # Block first absorbs Sharp Hide 3 damage cleanly.
+    best = search(parse_state(sample)).best
+    assert best.outcome.loss == 0
+    assert [s.action.slot for s in best.steps] == [2, 1]
+
+    # Hexaghost 6-hit attack & Burning Elite Regenerate.
+    sample["enemies"] = [
+        dict(
+            id="Hexaghost",
+            name="六火亡魂",
+            hp=250,
+            max_hp=250,
+            block=0,
+            intent="ATTACK",
+            damage=6,
+            hits=6,
+            attack_base=6,
+            powers={},
+        )
+    ]
+    sample["hand"] = []
+    assert finish(parse_state(sample)).incoming == 36
+
+    sample["enemies"] = [
+        dict(
+            id="JawWorm",
+            name="大颚虫",
+            hp=30,
+            max_hp=44,
+            block=0,
+            intent="BUFF",
+            damage=0,
+            hits=0,
+            powers={"Regenerate": 5, "Metallicize": 4},
+        )
+    ]
+    assert finish(parse_state(sample)).remaining == 35
+
+
+def test_curses_normality_pain_regret_decay_and_clumsy(sample):
+    sample["player"].update(hp=70, max_hp=80, energy=4, powers={})
+    sample["enemies"][0].update(hp=60, intent="BUFF", damage=0, hits=0)
+
+    # Normality pauses without cards_played; enforces 3-card limit when present.
+    sample["hand"] = [
+        dict(id="Normality", cost=-2, upgrades=0),
+        dict(id="Strike_R", cost=1, upgrades=0),
+    ]
+    with pytest.raises(Unsupported, match="凡庸"):
+        parse_state(sample)
+    sample["cards_played"] = 3
+    assert not list(legal(parse_state(sample)))
+    sample["cards_played"] = 2
+    s1 = apply(parse_state(sample), Action(2, 1)).state
+    assert not list(legal(s1))
+
+    # Pain deals 1 HP loss per card played and triggers Rupture.
+    sample["cards_played"] = 0
+    sample["player"]["powers"] = {"Rupture": 1}
+    sample["hand"] = [
+        dict(id="Pain", cost=-2, upgrades=0),
+        dict(id="Strike_R", cost=1, upgrades=0),
+    ]
+    step = apply(parse_state(sample), Action(2, 1))
+    assert (step.state.hp, step.state.strength) == (69, 1)
+
+    # Regret loses HP equal to remaining hand size; Decay deals 2 blockable dmg; Clumsy exhausts.
+    sample["player"]["powers"] = {"Feel No Pain": 3}
+    sample["hand"] = [
+        dict(id="Regret", cost=-2, upgrades=0),
+        dict(id="Decay", cost=-2, upgrades=0),
+        dict(id="Clumsy", cost=-2, upgrades=0),
+        dict(id="Doubt", cost=-2, upgrades=0),
+        dict(id="Shame", cost=-2, upgrades=0),
+        dict(id="Injury", cost=-2, upgrades=0),
+        dict(id="Parasite", cost=-2, upgrades=0),
+        dict(id="Writhe", cost=-2, upgrades=0),
+    ]
+    end = finish(parse_state(sample))
+    # Feel No Pain +3 block absorbs Decay 2; Regret causes 8 direct HP loss.
+    assert (end.block, end.incoming, end.loss) == (3, 2, 8)
+
+
+def test_act1_combat_relics_formulas_and_counters(sample):
+    sample["player"].update(hp=70, max_hp=80, energy=3, powers={})
+    sample["enemies"][0].update(
+        hp=80, max_hp=80, block=0, intent="ATTACK", damage=10, hits=1, attack_base=10, powers={}
+    )
+
+    # Paper Frog (1.75x vuln) + Champion Belt (applies Weak alongside Vuln).
+    sample["relics"] = [
+        dict(id="Paper Frog", counter=-1),
+        dict(id="Champion Belt", counter=-1),
+    ]
+    sample["hand"] = [
+        dict(id="Bash", cost=2, upgrades=0),
+        dict(id="Strike_R", cost=1, upgrades=0),
+    ]
+    s1 = apply(parse_state(sample), Action(1, 1)).state
+    assert s1.enemies[0].vulnerable == 2 and s1.enemies[0].weak == 1
+    assert s1.enemies[0].incoming == 7
+    s2 = apply(s1, Action(2, 1))
+    assert s2.damage == 10  # 6 * 7 // 4 = 10
+
+    # Red Skull triggers +3 Strength when HP crosses <= 50%, not double-applied if already <= 50%.
+    sample["relics"] = [dict(id="Red Skull", counter=-1)]
+    sample["player"].update(hp=41, max_hp=80, powers={})
+    sample["hand"] = [dict(id="Hemokinesis", cost=1, upgrades=0)]
+    step = apply(parse_state(sample), Action(1, 1))
+    assert step.state.hp == 39 and step.state.strength == 3 and step.state.red_skull_active
+    sample["player"].update(hp=40, max_hp=80, powers={"Strength": 3})
+    step = apply(parse_state(sample), Action(1, 1))
+    assert step.state.strength == 3
+
+    # Charon's Ashes deals 3 non-attack AoE damage on exhaust without triggering Curl Up.
+    sample["relics"] = [dict(id="Charon's Ashes", counter=-1)]
+    sample["player"].update(hp=70, max_hp=80, powers={})
+    sample["enemies"][0].update(hp=20, powers={"Curl Up": 5})
+    sample["hand"] = [dict(id="Slimed", cost=1, upgrades=0)]
+    step = apply(parse_state(sample), Action(1))
+    assert (step.state.enemies[0].hp, step.state.enemies[0].curl) == (17, 5)
+
+    # Orichalcum (+6 block before Metallicize when 0 block) & Bronze Scales (Thorns).
+    sample["relics"] = [
+        dict(id="Orichalcum", counter=-1),
+        dict(id="Bronze Scales", counter=-1),
+    ]
+    sample["player"]["powers"] = {"Metallicize": 3, "Thorns": 3}
+    sample["enemies"][0].update(hp=5, hits=2, damage=6, attack_base=6, powers={})
+    sample["hand"] = []
+    end = finish(parse_state(sample))
+    assert end.block == 9 and end.loss == 3 and end.won
+
+    # Shuriken, Kunai, Ornamental Fan, Nunchaku, Pen Nib, InkBottle, Dead Branch.
+    sample["relics"] = [
+        dict(id="Shuriken", counter=2),
+        dict(id="Kunai", counter=2),
+        dict(id="Ornamental Fan", counter=2),
+        dict(id="Nunchaku", counter=9),
+        dict(id="Pen Nib", counter=8),
+    ]
+    sample["player"].update(hp=70, max_hp=80, energy=2, powers={})
+    sample["enemies"][0].pop("attack_base", None)
+    sample["enemies"][0].update(hp=80, intent="BUFF", damage=0, hits=0, powers={})
+    sample["hand"] = [
+        dict(id="Strike_R", cost=1, upgrades=0),
+        dict(id="Bludgeon", cost=2, upgrades=0),
+    ]
+    s1 = apply(parse_state(sample), Action(1, 1))
+    assert (s1.damage, s1.state.strength, s1.state.dexterity, s1.state.block, s1.state.energy) == (
+        6,
+        1,
+        1,
+        4,
+        2,
+    )
+    assert dict(s1.state.buffs).get("Pen Nib") == 1
+    s2 = apply(s1.state, Action(2, 1))
+    assert s2.damage == 66  # (32 + 1 str) * 2 Pen Nib
+    assert "Pen Nib" not in dict(s2.state.buffs)
+
+    # InkBottle (counter 9 -> draw 1 info pending) and Dead Branch (exhaust -> info pending).
+    sample["relics"] = [dict(id="InkBottle", counter=9)]
+    sample.update(draw_count=5, discard_count=0)
+    sample["hand"] = [dict(id="Strike_R", cost=1, upgrades=0)]
+    step = apply(parse_state(sample), Action(1, 1))
+    assert step.state.pending and not step.state.opaque
+
+    sample["relics"] = [dict(id="Dead Branch", counter=-1)]
+    sample["hand"] = [dict(id="Slimed", cost=1, upgrades=0)]
+    step = apply(parse_state(sample), Action(1))
+    assert step.state.pending and not step.state.opaque

@@ -1,0 +1,29 @@
+{
+  "run": "example-golden-wing",
+  "scene": "event",
+  "event": "GoldenWing",
+  "character": "IRONCLAD",
+  "act": 1,
+  "floor": 5,
+  "ascension": 7,
+  "player": {"hp": 68, "max_hp": 88, "gold": 115},
+  "relics": [{"id": "Burning Blood", "counter": -1}],
+  "deck": [
+    {"id": "Strike_R", "type": "ATTACK", "name": "打击", "upgrades": 0, "can_upgrade": true},
+    {"id": "Strike_R", "type": "ATTACK", "name": "打击", "upgrades": 0, "can_upgrade": true},
+    {"id": "Strike_R", "type": "ATTACK", "name": "打击", "upgrades": 0, "can_upgrade": true},
+    {"id": "Strike_R", "type": "ATTACK", "name": "打击", "upgrades": 0, "can_upgrade": true},
+    {"id": "Strike_R", "type": "ATTACK", "name": "打击", "upgrades": 0, "can_upgrade": true},
+    {"id": "Defend_R", "type": "SKILL", "name": "防御", "upgrades": 0, "can_upgrade": true},
+    {"id": "Defend_R", "type": "SKILL", "name": "防御", "upgrades": 0, "can_upgrade": true},
+    {"id": "Defend_R", "type": "SKILL", "name": "防御", "upgrades": 0, "can_upgrade": true},
+    {"id": "Defend_R", "type": "SKILL", "name": "防御", "upgrades": 0, "can_upgrade": true},
+    {"id": "Bash", "type": "ATTACK", "name": "痛击", "upgrades": 0, "can_upgrade": true},
+    {"id": "Uppercut", "type": "ATTACK", "name": "上勾拳", "upgrades": 0, "can_upgrade": true}
+  ],
+  "options": [
+    {"kind": "pray", "label": "祈祷 从你的牌组中移除一张牌。 失去 7 生命。", "enabled": true},
+    {"kind": "destroy", "label": "摧毁 获得 50 ～ 80 金币。", "enabled": true},
+    {"kind": "leave", "label": "离开", "enabled": true}
+  ]
+}

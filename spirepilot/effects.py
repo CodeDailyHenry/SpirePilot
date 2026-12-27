@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from .model import Card, State, intent_damage
+from .model import Card, State, attack_damage, intent_damage
 
 
 def choices(card, hand):
@@ -21,7 +21,7 @@ def choices(card, hand):
         if kind == "copy" and c.kind not in {"attack", "power"}:
             continue
         if kind == "upgrade" and (
-            c.kind == "other" or (c.level and c.id != "Searing Blow")
+            c.kind in {"other", "status"} or (c.level and c.id != "Searing Blow")
         ):
             continue
         options.append(c.slot)
@@ -80,15 +80,15 @@ def _upgrade_value(card: Card) -> int:
 
 def _exhaust_value(card: Card) -> int:
     cid = card.id
-    if cid == "Burn":
+    if cid in {"Burn", "Decay", "Pain", "Regret", "Normality"}:
         return 42
-    if cid == "Wound":
+    if cid in {"Wound", "Doubt", "Shame"}:
         return 35
     if cid == "Slimed":
         return 30
-    if cid in {"Dazed", "AscendersBane"}:
+    if cid in {"Dazed", "AscendersBane", "Clumsy"}:
         return 12
-    if card.kind == "other":
+    if card.kind in {"other", "status"}:
         return 35
     if cid == "Sentinel":
         return 0
@@ -112,13 +112,18 @@ class Resolution:
         self.energy = state.energy
         self.block = state.block
         self.strength = state.strength
+        self.dexterity = state.dexterity
         self.flex = state.flex
         self.vulnerable = state.vulnerable
         self.buffs = dict(state.buffs)
+        self.relics = list(state.relics)
         self.strikes = state.strike_count
         self.draw_count = state.draw_count
         self.discard_count = state.discard_count
         self.exhume_count = state.exhume_count
+        self.cards_played = state.cards_played
+        self.red_skull_active = state.red_skull_active
+        self.clay_triggers = state.clay_triggers
         self.setup = state.setup
         self.max_hp_gain = state.max_hp_gain
         self.pending = list(state.pending)
@@ -128,6 +133,27 @@ class Resolution:
         self.trace = []
         self.damage = 0
         self.block_triggers = 0
+        self.mode_shifts = set()
+
+    def has_relic(self, rid: str) -> bool:
+        return any(name == rid for name, _ in self.relics)
+
+    def _bump_relic(self, rid: str, target: int) -> bool:
+        for i, (name, count) in enumerate(self.relics):
+            if name == rid:
+                nxt = (0 if count < 0 else count) + 1
+                if nxt >= target:
+                    self.relics[i] = (name, 0)
+                    return True
+                self.relics[i] = (name, nxt)
+                return False
+        return False
+
+    def _set_relic_counter(self, rid: str, value: int):
+        for i, (name, _) in enumerate(self.relics):
+            if name == rid:
+                self.relics[i] = (name, value)
+                return
 
     def freeze(self):
         return replace(
@@ -137,15 +163,20 @@ class Resolution:
             energy=self.energy,
             block=self.block,
             strength=self.strength,
+            dexterity=self.dexterity,
             flex=self.flex,
             vulnerable=self.vulnerable,
             buffs=tuple(sorted(self.buffs.items())),
             hand=tuple(self.hand),
             enemies=tuple(self.enemies),
+            relics=tuple(self.relics),
             strike_count=self.strikes,
             draw_count=self.draw_count,
             discard_count=self.discard_count,
             exhume_count=self.exhume_count,
+            cards_played=self.cards_played,
+            red_skull_active=self.red_skull_active,
+            clay_triggers=self.clay_triggers,
             pending=tuple(self.pending),
             opaque=self.opaque,
             info_draws=self.info_draws,
@@ -173,19 +204,84 @@ class Resolution:
             self.flex += self.strength - old
         self.trace.append(f"力量 {old} → {self.strength}")
 
+    def gain_dexterity(self, amount):
+        old = self.dexterity
+        self.dexterity = min(999, max(-999, old + amount))
+        self.trace.append(f"敏捷 {old} → {self.dexterity}")
+
     def gain_energy(self, amount):
         self.energy = min(99, self.energy + amount)
         self.trace.append(f"能量 +{amount}")
 
-    def pay_hp(self, amount):
-        self.hp = max(0, self.hp - amount)
-        self.trace.append(f"失去 {amount} 生命")
-        if self.buffs.get("Rupture"):
+    def _sync_red_skull(self):
+        if not self.has_relic("Red Skull") or self.hp <= 0:
+            return
+        bloodied = self.hp <= self.maximum // 2
+        if bloodied and not self.red_skull_active:
+            self.red_skull_active = True
+            self.trace.append("红头骨触发")
+            self.gain_strength(3)
+        elif not bloodied and self.red_skull_active:
+            self.red_skull_active = False
+            self.trace.append("红头骨失效")
+            self.gain_strength(-3)
+
+    def _on_hp_lost(self, amount, *, from_card):
+        if amount <= 0:
+            return
+        if from_card and self.buffs.get("Rupture"):
             self.gain_strength(self.buffs["Rupture"])
+        if self.has_relic("Self Forming Clay"):
+            self.clay_triggers += 1
         self.hand = [
             replace(c, cost=max(0, c.cost - 1)) if c.id == "Blood for Blood" else c
             for c in self.hand
         ]
+        self._sync_red_skull()
+
+    def pay_hp(self, amount):
+        self.hp = max(0, self.hp - amount)
+        self.trace.append(f"失去 {amount} 生命")
+        self._on_hp_lost(amount, from_card=True)
+
+    def take_damage(self, amount, label=""):
+        """Blockable damage during the turn (e.g. Guardian Sharp Hide)."""
+        if amount <= 0:
+            return
+        absorbed = min(self.block, amount)
+        self.block -= absorbed
+        unblocked = amount - absorbed
+        if unblocked > 0:
+            self.hp = max(0, self.hp - unblocked)
+            prefix = f"{label} " if label else ""
+            self.trace.append(f"{prefix}受到 {unblocked} 伤害")
+            self._on_hp_lost(unblocked, from_card=False)
+        elif label:
+            self.trace.append(f"格挡吸收 {label} {absorbed} 伤害")
+
+    def heal_hp(self, amount):
+        heal = min(self.maximum - self.hp, max(0, amount))
+        if heal > 0:
+            self.hp += heal
+            self.trace.append(f"回复 {heal} 生命")
+            self._sync_red_skull()
+        return heal
+
+    def apply_player_vulnerable(self, amount):
+        if self.buffs.get("Artifact", 0) > 0:
+            left = self.buffs["Artifact"] - 1
+            if left:
+                self.buffs["Artifact"] = left
+            else:
+                self.buffs.pop("Artifact", None)
+            self.trace.append("人工制品抵消自身易伤")
+            return
+        already = self.vulnerable
+        self.vulnerable = True
+        self.trace.append(f"自身易伤 {amount}")
+        if not already:
+            for i in self.living():
+                self.refresh_intent(i)
 
     def draw(self, amount):
         if "No Draw" in self.buffs:
@@ -200,13 +296,82 @@ class Resolution:
                 self.wait(f"抽 {amount} 张")
                 self.info_draws += amount
 
-    def deal(self, i, amount, normal=False):
-        """Damage after attack modifiers. Thorns and powers never trigger Curl Up."""
+    def _trigger_mode_shift(self, i):
         e = self.enemies[i]
+        if not e.hp or i not in self.mode_shifts:
+            return
+        self.mode_shifts.discard(i)
+        self.enemies[i] = replace(
+            e,
+            mode_shift=0,
+            block=min(999, e.block + 20),
+            incoming=0,
+            hits=0,
+            attack=0,
+            ambiguous=False,
+            intent="BUFF",
+        )
+        self.trace.append(f"{e.name} 触发模式转换，取消攻击并获得 20 格挡")
+
+    def deal(self, i, amount, normal=False, *, defer_shift=False):
+        """Damage after attack modifiers. Thorns and powers never trigger Curl Up/Angry."""
+        e = self.enemies[i]
+        if not e.hp:
+            return 0
         lost = min(e.hp, max(0, amount - e.block))
-        self.enemies[i] = replace(e, hp=e.hp - lost, block=max(0, e.block - amount))
+        new_hp = e.hp - lost
+        new_block = max(0, e.block - amount)
+        updated = replace(e, hp=new_hp, block=new_block)
+        self.enemies[i] = updated
         if normal:
             self.damage += amount
+        if lost <= 0:
+            return 0
+        if new_hp == 0:
+            # Fungi Beast Spore Cloud applies Vulnerable on death if battle continues.
+            if e.spore_cloud and self.living():
+                self.trace.append(f"{e.name} 孢子云触发")
+                self.apply_player_vulnerable(e.spore_cloud)
+            return lost
+        # Surviving enemy hit reactions:
+        # 1. Lagavulin wakes from SLEEP on HP loss and is stunned this turn.
+        if updated.intent == "SLEEP":
+            updated = replace(updated, intent="STUN", metallicize=0)
+            self.enemies[i] = updated
+            self.trace.append(f"{updated.name} 受伤害苏醒，本回合眩晕")
+        # 2. Gremlin Warrior Angry gains Strength on unblocked attack damage.
+        if normal and updated.angry:
+            updated = replace(updated, attack=updated.attack + updated.angry)
+            self.enemies[i] = updated
+            self.trace.append(f"{updated.name} 狂怒，力量 +{updated.angry}")
+            self.refresh_intent(i)
+            updated = self.enemies[i]
+        # 3. Large Slime / Slime Boss splits when HP drops to <= 50% max HP.
+        if (
+            updated.split
+            and updated.max_hp > 0
+            and new_hp * 2 <= updated.max_hp
+            and (updated.incoming > 0 or updated.intent != "UNKNOWN")
+        ):
+            updated = replace(
+                updated,
+                incoming=0,
+                hits=0,
+                attack=0,
+                ambiguous=False,
+                intent="UNKNOWN",
+            )
+            self.enemies[i] = updated
+            self.trace.append(f"{updated.name} 生命降至半血以下，将触发分裂")
+        # 4. The Guardian Mode Shift counts down on HP loss.
+        if updated.mode_shift > 0:
+            rem = updated.mode_shift - lost
+            updated = replace(updated, mode_shift=max(0, rem))
+            self.enemies[i] = updated
+            if rem <= 0:
+                self.mode_shifts.add(i)
+                if not defer_shift:
+                    self._trigger_mode_shift(i)
         return lost
 
     def curl(self, i):
@@ -245,8 +410,18 @@ class Resolution:
             self.gain_energy(card.rule["on_exhaust"][card.level])
         if "Feel No Pain" in self.buffs:
             self.gain_block(self.buffs["Feel No Pain"])
+        if self.has_relic("Charon's Ashes"):
+            living = self.living()
+            if living:
+                for i in living:
+                    self.deal(i, 3)
+                self.trace.append("卡戎之灰全体 3 伤害")
         if not ending and "Dark Embrace" in self.buffs:
             self.draw(self.buffs["Dark Embrace"])
+        if not ending and self.has_relic("Dead Branch") and self.living():
+            if not self.suppress_info:
+                self.wait("枯木树枝生成随机牌")
+                self.info_bonus += 35 + 8 * min(self.energy, 3)
 
     def refresh_intent(self, i):
         e = self.enemies[i]
@@ -260,6 +435,8 @@ class Resolution:
 
     def debuff(self, i, kind, amount):
         e = self.enemies[i]
+        if not e.hp:
+            return
         label = {"weak": "虚弱", "vulnerable": "易伤", "disarm": "力量降低"}[kind]
         if e.artifact:
             self.enemies[i] = replace(e, artifact=e.artifact - 1, stripped=e.stripped + 1)
@@ -268,6 +445,9 @@ class Resolution:
         self.trace.append(f"{label} {amount}")
         if kind == "vulnerable":
             self.enemies[i] = replace(e, vulnerable=e.vulnerable + amount)
+            if self.has_relic("Champion Belt"):
+                self.trace.append("冠军腰带附加虚弱")
+                self.debuff(i, "weak", 1)
         elif kind == "weak":
             self.enemies[i] = replace(e, weak=e.weak + amount)
             if not e.weak:
@@ -293,7 +473,7 @@ class Resolution:
         if kind == "upgrade":
             names = []
             for i, c in enumerate(self.hand):
-                if c.kind == "other" or (c.level and c.id != "Searing Blow"):
+                if c.kind in {"other", "status"} or (c.level and c.id != "Searing Blow"):
                     continue
                 if card.level or c == chosen:
                     cost = max(0, c.cost - 1) if c.rule.get("cheaper") else c.cost
@@ -334,12 +514,8 @@ class Resolution:
             self.buffs["combust_cost"] = self.buffs.get("combust_cost", 0) + 1
             self.trace.append(f"回合末失去 1 生命，群伤 {amount}")
         elif cid == "Berserk":
-            self.vulnerable = True
             self.setup -= 15 if card.level else 30
-            self.trace.append(f"自身易伤 {card.rule['self_vulnerable'][card.level]}")
-            if not self.state.vulnerable:
-                for i in self.living():
-                    self.refresh_intent(i)
+            self.apply_player_vulnerable(card.rule["self_vulnerable"][card.level])
         elif cid == "Corruption":
             self.trace.append("技能零费，使用后消耗")
         elif cid == "Flame Barrier":
@@ -370,6 +546,8 @@ class Resolution:
             hits = len(self.hand)
         # Base damage is locked in before self-damage and exhaust actions resolve.
         raw = max(0, base + self.strength * rule.get("scaling", (1, 1))[level])
+        pen_nib = self.buffs.get("Pen Nib", 0) > 0
+        paper_frog = self.has_relic("Paper Frog")
         if card.id in {"Sever Soul", "Fiend Fire"}:
             self.exhaust_group(card.id == "Fiend Fire")
         if card.id == "Hemokinesis":
@@ -385,12 +563,12 @@ class Resolution:
         drained = 0
         for i in targets:
             e = self.enemies[i]
-            hit = intent_damage(raw, self.state.weak, e.vulnerable)
+            hit = attack_damage(raw, self.state.weak, e.vulnerable, paper_frog, pen_nib)
             lost = count = 0
             for _ in range(hits):
                 if not self.enemies[i].hp:
                     break
-                lost += self.deal(i, hit, normal=True)
+                lost += self.deal(i, hit, normal=True, defer_shift=True)
                 count += 1
             if count:
                 self.trace.append(
@@ -406,13 +584,15 @@ class Resolution:
                         self.hp += gain
                         self.max_hp_gain += gain
                         self.trace.append(f"生命上限 +{gain}")
+                        self._sync_red_skull()
                 elif lost:
                     self.curl(i)
+                    self._trigger_mode_shift(i)
             drained += lost
         if card.id == "Reaper":
-            heal = min(self.maximum - self.hp, drained)
-            self.hp += heal
-            self.trace.append(f"回复 {heal} 生命")
+            heal = self.heal_hp(drained)
+            if not heal:
+                self.trace.append("回复 0 生命")
 
     def exhaust_group(self, all_cards=False, block=None):
         cards = [c for c in self.hand if all_cards or c.kind != "attack"]
@@ -432,6 +612,48 @@ class Resolution:
             if fee <= self.energy:
                 return True
         return False
+
+    def _on_card_triggers(self, card, sharp_hide_total):
+        # Gremlin Nob Anger triggers on Skill cards (not Status cards like Slimed).
+        if card.kind == "skill":
+            for i in self.living():
+                e = self.enemies[i]
+                if e.anger:
+                    self.enemies[i] = replace(e, attack=e.attack + e.anger)
+                    self.trace.append(f"{e.name} 激怒，力量 +{e.anger}")
+                    self.refresh_intent(i)
+        # Guardian Sharp Hide deals blockable Thorns damage on Attack cards.
+        if card.kind == "attack" and sharp_hide_total > 0 and self.hp > 0:
+            self.take_damage(sharp_hide_total, "尖刺外壳")
+            if self.hp <= 0:
+                return
+        # Counter-triggered relics on card play.
+        if card.kind == "attack":
+            if self.buffs.get("Pen Nib", 0) > 0:
+                self.buffs.pop("Pen Nib", None)
+                self._set_relic_counter("Pen Nib", 0)
+            elif self.has_relic("Pen Nib"):
+                if self._bump_relic("Pen Nib", 9):
+                    self._set_relic_counter("Pen Nib", 9)
+                    self.buffs["Pen Nib"] = 1
+                    self.trace.append("钢笔尖就绪，下次攻击双倍")
+            if self.has_relic("Shuriken") and self._bump_relic("Shuriken", 3):
+                self.trace.append("手里剑触发")
+                self.gain_strength(1)
+            if self.has_relic("Kunai") and self._bump_relic("Kunai", 3):
+                self.trace.append("苦无触发")
+                self.gain_dexterity(1)
+            if self.has_relic("Ornamental Fan") and self._bump_relic(
+                "Ornamental Fan", 3
+            ):
+                self.trace.append("折扇 +4 格挡")
+                self.gain_block(4)
+            if self.has_relic("Nunchaku") and self._bump_relic("Nunchaku", 10):
+                self.trace.append("双截棍触发")
+                self.gain_energy(1)
+        if self.has_relic("InkBottle") and self._bump_relic("InkBottle", 10):
+            self.trace.append("墨水瓶触发")
+            self.draw(1)
 
     def resolve(self, card, target, chosen, paid):
         cid, rule, level = card.id, card.rule, card.level
@@ -463,7 +685,7 @@ class Resolution:
         if cid == "Entrench":
             self.gain_block(self.block)
         if "block" in rule:
-            value = max(0, rule["block"][level] + self.state.dexterity)
+            value = max(0, rule["block"][level] + self.dexterity)
             if self.state.frail:
                 value = value * 3 // 4
             if cid == "Second Wind":
@@ -519,6 +741,9 @@ class Resolution:
             growth = rule["growth"][level]
             self.setup += 4 * growth
             self.trace.append(f"这张暴走下次伤害 +{growth}")
+        if cid == "Slimed":
+            self.setup += 30
+            self.trace.append("清理黏液")
         if "shuffle" in rule:
             self.trace.append(f"将{rule['shuffle']}洗入抽牌堆")
             if "Evolve" not in self.buffs and "Fire Breathing" not in self.buffs:
@@ -541,24 +766,49 @@ class Resolution:
     def play(self, card, target, choice, paid):
         self.energy -= paid
         self.hand.remove(card)
+        if self.cards_played is not None:
+            self.cards_played += 1
+        # Pain triggers for each copy currently in hand when another card is played.
+        pains = sum(1 for c in self.hand if c.id == "Pain")
+        for _ in range(pains):
+            self.trace.append("疼痛触发")
+            self.pay_hp(1)
+            if self.hp <= 0:
+                return self.freeze()
+        sharp_hide = sum(
+            self.enemies[i].sharp_hide for i in self.living() if self.enemies[i].sharp_hide
+        )
         chosen = next((c for c in self.hand if c.slot == choice), None)
         twice = card.kind == "attack" and self.buffs.get("Double Tap", 0) > 0
         if twice:
             self.buffs["Double Tap"] -= 1
         self.resolve(card, target, chosen, paid)
         self.resolve_block_triggers()
+        if self.hp > 0:
+            self._on_card_triggers(card, sharp_hide)
+            self.resolve_block_triggers()
         if twice and self.hp > 0 and self.living():
             if self.pending or (target is not None and not self.enemies[target].hp):
                 self.wait("双发的第二次结算", opaque=True)
             else:
                 self.trace.append("双发")
+                sharp_hide2 = sum(
+                    self.enemies[i].sharp_hide
+                    for i in self.living()
+                    if self.enemies[i].sharp_hide
+                )
                 self.resolve(card, target, None, paid)
-        if rule_exhausts(card, self.buffs):
-            self.trace.append("消耗")
-            self.exhaust(card)
-        elif card.kind != "power" and self.discard_count is not None:
-            self.discard_count += 1
-        self.resolve_block_triggers()
+                self.resolve_block_triggers()
+                if self.hp > 0:
+                    self._on_card_triggers(card, sharp_hide2)
+                    self.resolve_block_triggers()
+        if self.hp > 0:
+            if rule_exhausts(card, self.buffs):
+                self.trace.append("消耗")
+                self.exhaust(card)
+            elif card.kind != "power" and self.discard_count is not None:
+                self.discard_count += 1
+            self.resolve_block_triggers()
         if not self.living() and self.hp > 0:
             # A deterministic kill ends combat before a subsequent draw matters.
             self.pending.clear()
@@ -570,14 +820,26 @@ class Resolution:
     def end_turn(self):
         if self.hp <= 0 or not self.living():
             return 0
+        # Orichalcum fires before Metallicize if current block is 0.
+        if self.block == 0 and self.has_relic("Orichalcum"):
+            self.gain_block(6)
         if "Metallicize" in self.buffs:
             self.gain_block(self.buffs["Metallicize"])
+        if "Regeneration" in self.buffs:
+            self.heal_hp(self.buffs["Regeneration"])
         if "Combust" in self.buffs and self.living():
             self.pay_hp(self.buffs["combust_cost"])
             if not self.hp:
                 return 0
             for i in self.living():
                 self.deal(i, self.buffs["Combust"])
+        # Regret counts all cards in hand at end of turn before ethereal exhaust.
+        hand_size = len(self.hand)
+        for c in self.hand:
+            if c.id == "Regret":
+                self.pay_hp(hand_size)
+                if not self.hp:
+                    return 0
         burn = 0
         for c in self.hand:
             if c.rule.get("ethereal"):
@@ -588,7 +850,7 @@ class Resolution:
         if not self.living():
             return 0
         incoming = burn
-        retaliation = self.buffs.get("Flame Barrier", 0)
+        retaliation = self.buffs.get("Flame Barrier", 0) + self.buffs.get("Thorns", 0)
         for i in self.living():
             e = self.enemies[i]
             for _ in range(e.hits):
@@ -597,6 +859,17 @@ class Resolution:
                     self.deal(i, retaliation)
                     if not self.enemies[i].hp:
                         break
+        if incoming > self.block and self.has_relic("Self Forming Clay"):
+            self.clay_triggers += 1
+        # Surviving enemy end-of-turn Regenerate / Metallicize.
+        for i in self.living():
+            e = self.enemies[i]
+            if e.regenerate:
+                healed = min(e.max_hp - e.hp, e.regenerate) if e.max_hp else e.regenerate
+                self.enemies[i] = replace(e, hp=e.hp + max(0, healed))
+                e = self.enemies[i]
+            if e.metallicize:
+                self.enemies[i] = replace(e, block=min(999, e.block + e.metallicize))
         return incoming
 
 

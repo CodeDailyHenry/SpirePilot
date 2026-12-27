@@ -170,6 +170,7 @@ public final class Collector implements PostUpdateSubscriber {
         }
         obj.addProperty("exhume_count", retrievable);
         obj.addProperty("strike_count", com.megacrit.cardcrawl.cards.red.PerfectedStrike.countCards());
+        obj.addProperty("cards_played", AbstractDungeon.actionManager.cardsPlayedThisTurn.size());
 
         JsonArray hand = new JsonArray();
         for (AbstractCard card : player.hand.group) {

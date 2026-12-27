@@ -15,7 +15,9 @@ INTENTS = {
     "DEFEND_BUFF": "防御＋强化",
     "DEFEND_DEBUFF": "防御＋削弱",
     "ESCAPE": "逃跑",
+    "SLEEP": "沉睡",
     "STUN": "眩晕",
+    "UNKNOWN": "蓄力/分裂",
 }
 
 

@@ -28,6 +28,14 @@ public final class Probe {
             {"shop.ShopScreen", "relics", "potions"},
             {"monsters.AbstractMonster", "isMultiDmg", "intentMultiAmt"},
             {"powers.CombustPower", "hpLoss"},
+            {"events.AbstractEvent", "screenNum"},
+            {"events.exordium.GoldenWing", "screen"},
+            {"events.exordium.GoldenIdolEvent", "screenNum"},
+            {"events.exordium.LivingWall", "screen"},
+            {"events.exordium.ShiningLight", "screen"},
+            {"events.exordium.ScrapOoze", "screenNum", "dmg", "relicObtainChance"},
+            {"events.exordium.Sssserpent", "screen"},
+            {"events.exordium.GoopPuddle", "screen"},
         };
         for (String[] entry : fields) {
             Class<?> cls = gameClass(entry[0]);

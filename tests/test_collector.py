@@ -12,8 +12,8 @@ import pytest
 
 from spirepilot.combat import search
 from spirepilot.ironclad import RULES
-from spirepilot.model import CARDS, parse_state
-from spirepilot.planning import NEOW
+from spirepilot.model import CARDS, ENEMIES, RELICS, parse_state
+from spirepilot.planning import NEOW, SHOP_POTIONS, SHOP_RELICS
 from spirepilot.sync import Feed
 
 
@@ -83,5 +83,69 @@ def test_selection_ids_match_installed_ironclad_cards():
     assert len(ids) == len(classes)
     assert {cid.decode("ascii") for cid in ids} == set(RULES)
     assert {cid.decode("ascii") for cid in ids} == {
-        cid for cid, rule in CARDS.items() if not rule.get("unplayable")
+        cid
+        for cid, rule in CARDS.items()
+        if not rule.get("status") and not rule.get("curse")
     }
+
+
+def test_act1_constants_match_installed_game_jar():
+    """Verify all combat enemy/relic/status/curse/shop/event constants against desktop-1.0.jar."""
+    javap = Path(os.environ.get("JAVA_HOME", "")) / "bin/javap.exe"
+    game = (
+        Path(os.environ.get("STEAMAPPS", "D:/steam/steamapps"))
+        / "common/SlayTheSpire/desktop-1.0.jar"
+    )
+    if not (javap.is_file() and game.is_file()):
+        pytest.skip("Needs the Steam game and JDK javap to check game constants")
+
+    def extract_ids(jar_names, prefix):
+        classes = [
+            name[:-6].replace("/", ".")
+            for name in jar_names
+            if name.startswith(prefix) and name.endswith(".class") and "$" not in name
+        ]
+        output = subprocess.check_output(
+            [javap, "-constants", "-classpath", game, *classes], timeout=30
+        )
+        return {
+            cid.decode("ascii")
+            for cid in re.findall(rb'String (?:ID|POTION_ID|RELIC_ID) = "([^"]+)";', output)
+        }
+
+    with zipfile.ZipFile(game) as jar:
+        names = jar.namelist()
+
+    monsters = extract_ids(names, "com/megacrit/cardcrawl/monsters/exordium/")
+    assert ENEMIES <= monsters
+
+    relics = extract_ids(names, "com/megacrit/cardcrawl/relics/")
+    assert RELICS <= relics
+    assert set(SHOP_RELICS) <= relics
+
+    potions = extract_ids(names, "com/megacrit/cardcrawl/potions/")
+    assert set(SHOP_POTIONS) <= potions
+
+    statuses = extract_ids(names, "com/megacrit/cardcrawl/cards/status/")
+    curses = extract_ids(names, "com/megacrit/cardcrawl/cards/curses/")
+    assert {cid for cid, r in CARDS.items() if r.get("status")} <= statuses
+    assert {cid for cid, r in CARDS.items() if r.get("curse")} <= curses
+
+    events = {
+        name[:-6].split("/")[-1]
+        for name in names
+        if name.startswith("com/megacrit/cardcrawl/events/exordium/")
+        and name.endswith(".class")
+        and "$" not in name
+    }
+    assert {
+        "BigFish",
+        "GoldenWing",
+        "GoldenIdolEvent",
+        "LivingWall",
+        "ShiningLight",
+        "ScrapOoze",
+        "Sssserpent",
+        "GoopPuddle",
+        "Cleric",
+    } <= events

@@ -116,7 +116,203 @@ def _neow(kind, obj, hp_ratio, gold):
     return base - penalty, text + warning
 
 
-def _evaluate(scene, kind, obj, data, ratio, gold, plan):
+SHOP_RELICS = {
+    "Vajra": (100, "开战获得力量，多段攻击受益。"),
+    "Anchor": (88, "降低第一回合的防守压力。"),
+    "Bag of Marbles": (92, "首回合更容易打出爆发。"),
+    "Oddly Smooth Stone": (91, "提高格挡效率。"),
+    "Lantern": (87, "增加首回合可用能量。"),
+    "Bag of Preparation": (96, "增加首回合手牌选择。"),
+    "Paper Frog": (104, "易伤增伤从 50% 提到 75%，极度契合痛击与铁甲输出。"),
+    "Champion Belt": (96, "施加易伤同时附加虚弱，攻防一体。"),
+    "Red Skull": (88, "半血以下常驻 3 点力量，大幅提高斩杀速度。"),
+    "Charon's Ashes": (94, "每次消耗对全体打 3，烧牌流强力输出组件。"),
+    "Calipers": (84, "每回合最多损失 15 格挡，适合高额格挡牌组。"),
+    "Orichalcum": (90, "未打防御牌时回合末自动 6 格挡，第一章极稳。"),
+    "Bronze Scales": (85, "受攻击反伤 3 点，克制多段攻击敌人。"),
+    "Mercury Hourglass": (83, "每回合稳定全体 3 伤害，加快清场。"),
+    "Self Forming Clay": (86, "掉血后下回合加 3 格挡，契合卖血与换血战。"),
+    "HornCleat": (89, "第二回合自动 14 格挡，显著缓解前期战损。"),
+    "Shuriken": (97, "每打 3 张攻击永久加 1 力量，长战成长极快。"),
+    "Kunai": (95, "每打 3 张攻击永久加 1 敏捷，提升持续防守。"),
+    "Ornamental Fan": (84, "每打 3 张攻击获 4 格挡，攻守兼顾。"),
+    "Pen Nib": (94, "每第 10 张攻击伤害翻倍，爆发能力显著提升。"),
+    "Nunchaku": (88, "每打 10 张攻击返还 1 能量，平滑费用曲线。"),
+    "InkBottle": (82, "每打 10 张牌抽 1 张，提供稳定过牌。"),
+    "Dead Branch": (106, "每次消耗生成随机牌，搭配烧牌或腐化收益极高。"),
+    "Akabeko": (85, "首张攻击附加 8 点伤害，配合多段或群攻爆发强。"),
+    "ClockworkSouvenir": (91, "开战 1 层人工制品，可挡负面状态或保住活动肌肉力量。"),
+    "FossilizedHelix": (95, "开战 1 层缓冲，免除首击高额掉血。"),
+    "Gremlin Horn": (93, "击杀敌人回 1 能量并抽 1 牌，多怪战表现突出。"),
+    "Happy Flower": (90, "每 3 回合额外获 1 能量，长战平滑出牌。"),
+    "Lee's Waffle": (86, "提升 7 点生命上限并回满生命，残血进店极强。"),
+    "Letter Opener": (78, "每回合打 3 张技能全体打 5，依赖技能密度。"),
+    "Meat on the Bone": (94, "半血以下战后额外回 12 生命，大幅增强续航。"),
+    "Membership Card": (102, "商店永久半价，第一章购入后续收益极大。"),
+    "Mummified Hand": (93, "打出能力牌随机将一张手牌变零费，契合能力体系。"),
+    "OrangePellets": (90, "同回合打齐三类牌可清自身负面，适用面广。"),
+    "Potion Belt": (76, "增加 2 个药水栏位，提升精英与首领战容错。"),
+    "Sling": (91, "精英战开局加 2 力量，直击第一章精英痛点。"),
+    "Smiling Mask": (84, "商店删牌固定 50 金币，越早买越省钱。"),
+    "StrikeDummy": (82, "打击类牌伤害 +3，配合完美打击或双重打击收益更高。"),
+    "Thread and Needle": (92, "开战 4 层多层护甲，持续减伤效果稳定。"),
+    "Torii": (94, "将 2～5 点未格挡攻击伤害压至 1 点，极克多段攻击。"),
+    "TungstenRod": (98, "每次掉血减 1，全面克制多段攻击与自损牌。"),
+    "Medical Kit": (85, "可主动打出并消耗状态牌，克制哨卫与史莱姆。"),
+    "Chemical X": (79, "X 费牌效果 +2，有旋风斩时收益极高。"),
+    "Orrery": (87, "连续提供 5 次选牌机会，快速成型。"),
+    "Toolbox": (83, "每场开局三选一零费无色牌，提升首回合下限。"),
+}
+
+SHOP_POTIONS = {
+    "Fire Potion": (68, "提供可控的 20 点单体伤害，斩杀或救命都很实用。"),
+    "Block Potion": (65, "即时获得 12 格挡，应对突发高伤害。"),
+    "Explosive Potion": (67, "全体 10 伤害，显著缓解多目标与哨卫压力。"),
+    "Strength Potion": (70, "本场永久加 2 力量，精英与首领战收益极高。"),
+    "Dexterity Potion": (66, "本场永久加 2 敏捷，大幅降低长战掉血。"),
+    "SteroidPotion": (61, "单回合 +5 力量，适合爆发斩杀或配合人工制品。"),
+    "SpeedPotion": (58, "单回合 +5 敏捷，应急挡高伤或配合人工制品。"),
+    "Weak Potion": (62, "施加 3 层虚弱，稳定降低高伤敌人输出。"),
+    "FearPotion": (64, "施加 3 层易伤，帮助快速压血线。"),
+    "Ancient Potion": (63, "获得 1 层人工制品，可挡关键削弱或留住临时增益。"),
+    "Energy Potion": (66, "即时获得 2 能量，展开高费核心或抢爆发。"),
+    "BloodPotion": (69, "恢复 20% 最大生命，血线紧张时性价比极高。"),
+    "Regen Potion": (71, "持续回血总计 15 点，长战续航极强。"),
+    "Fruit Juice": (68, "永久增加 5 点最大生命，无风险长期收益。"),
+    "Swift Potion": (60, "立即抽 3 张牌，缓解卡手回合。"),
+    "AttackPotion": (62, "三选一生成本回合零费攻击牌，补输出下限。"),
+    "SkillPotion": (61, "三选一生成本回合零费技能牌，灵活补防守或过牌。"),
+    "PowerPotion": (65, "三选一生成本回合零费能力牌，精英与首领战收益高。"),
+    "ColorlessPotion": (57, "三选一无色牌，功能灵活但结果随机。"),
+    "EssenceOfSteel": (67, "本场获得 4 层多层护甲，长战防线稳固。"),
+    "LiquidBronze": (66, "获得 3 层荆棘，反伤克制多段攻击与六火亡魂。"),
+    "GamblersBrew": (64, "重置不理想的手牌，关键回合防卡手利器。"),
+    "FairyPotion": (72, "免死一次并回血，显著提升容错。"),
+    "DuplicationPotion": (66, "本回合下张牌打两次，爆发或能力翻倍都很强。"),
+    "BlessingOfTheForge": (64, "本场临时升级当前全部手牌，单回合提质明显。"),
+    "HeartOfIron": (68, "每回合末获 6 格挡，金属化长战表现极稳。"),
+    "ElixirPotion": (56, "可主动消耗任意张手牌，适合清理状态或触发烧牌。"),
+}
+
+
+def _event(event_name, kind, obj, ratio, gold, plan, relics):
+    hp = plan.hp
+    if event_name == "BigFish":
+        return {
+            "heal": (
+                91 if ratio < 0.7 else 35,
+                "生命偏低，优先补血。" if ratio < 0.7 else "当前恢复需求较低。",
+            ),
+            "max_hp": (70, "提高生命上限，收益稳定。"),
+            "relic_curse": (42, "遗物随机，诅咒会影响抽牌。"),
+        }.get(kind)
+    if event_name == "GoldenWing":
+        rm = plan.best_target("remove")
+        if kind == "pray":
+            if hp <= 10:
+                return 15, "当前生命过低，承受 7 点伤害风险过高。"
+            if rm and ratio >= 0.45 and hp > 15:
+                score = 88 if rm.value == 100 else 80
+                return score, f"以 7 点生命换取删牌，优先移除「{rm.name}」。{rm.reason}"
+            return 48, "生命偏低，失血删牌需谨慎。"
+        if kind == "destroy":
+            return (
+                (84 if ratio < 0.45 else 72),
+                "无伤获得金币，适合血线紧张或规划进店。",
+            )
+        if kind == "leave":
+            return 30, "直接离开，不承担风险但也放弃收益。"
+    if event_name == "GoldenIdolEvent":
+        if kind == "take_idol":
+            if ratio < 0.35:
+                return 35, "生命过低，拿走神像后应对陷阱风险较大。"
+            return 84 if ratio >= 0.5 else 60, "金神像永久增加 25% 金币，后续陷阱可优先选降上限。"
+        if kind == "leave":
+            return 45, "跳过神像可避开陷阱，但放弃长期经济增益。"
+        if kind == "max_hp_loss":
+            return 78, "小幅降低最大生命，避免诅咒与大量即时掉血。"
+        if kind == "damage":
+            if ratio >= 0.75:
+                return 68, "血量充裕，承受一次伤害可保住生命上限且不吃诅咒。"
+            return (45 if ratio >= 0.5 else 15), "直接承伤代价偏高，注意后续战损。"
+        if kind == "injury":
+            if "Omamori" in relics:
+                return 90, "御守可抵消诅咒，几乎无代价拿走神像。"
+            return 40, "受伤诅咒会污染抽牌，后续还需花金币删牌。"
+    if event_name == "LivingWall":
+        if kind == "forget":
+            rm = plan.best_target("remove")
+            if rm:
+                return (
+                    (96 if rm.value == 100 else 79),
+                    f"永久移除一张牌，优先「{rm.name}」。{rm.reason}",
+                )
+            return 55, "精简牌组，当前可移除目标收益一般。"
+        if kind == "grow":
+            up = plan.best_target("upgrade")
+            if up:
+                return (
+                    (84 if up.value >= 80 else 73),
+                    f"免费升级一张牌，优先「{up.name}」。{up.reason}",
+                )
+            return 50, "免费升级一张牌。"
+        if kind == "change":
+            return 64, "变化基础牌有上限但结果随机，不如确定移除或强化稳定。"
+    if event_name == "ShiningLight":
+        if kind == "enter":
+            if ratio >= 0.65:
+                return 86, "血量充足，承伤换取随机强化 2 张牌性价比很高。"
+            if ratio >= 0.45:
+                return 64, "血量尚可，强化 2 张牌收益可观但需留意后续战斗。"
+            return 26, "当前生命偏低，贸然承伤风险过高。"
+        if kind == "leave":
+            return 50, "保留血量直接离开。"
+    if event_name == "ScrapOoze":
+        dmg = obj.get("damage", 3)
+        chance = obj.get("chance", 25)
+        if kind == "reach":
+            if hp - dmg <= 12 or ratio < 0.4:
+                return 25, f"失 {dmg} 生命后血线偏危，不建议继续赌遗物。"
+            if dmg <= 6 and ratio >= 0.55:
+                return 76, f"失 {dmg} 生命换 {chance}% 遗物概率，健康血线下值得尝试。"
+            return 52, f"失 {dmg} 生命换 {chance}% 遗物概率，收益与战损接近。"
+        if kind == "leave":
+            return 60, "止损离开，保留当前生命。"
+    if event_name == "Sssserpent":
+        if kind == "agree":
+            if "Omamori" in relics:
+                return 92, "御守可抵消疑虑诅咒，无代价拿走高额金币。"
+            return (52 if gold < 100 else 40), "获得高额金币但塞入疑虑诅咒，第一章虚弱惩罚较高。"
+        if kind == "disagree":
+            return 66, "拒绝诅咒，保持牌组纯净。"
+    if event_name == "GoopPuddle":
+        if kind == "gather":
+            if ratio >= 0.55 and hp > 20:
+                return 78, "血量健康时以 11 生命换 75 金币，同时避免倒扣金币。"
+            if ratio >= 0.4 and hp > 15:
+                return 52, "血量偏紧张，承受 11 点伤害需谨慎权衡。"
+            return 22, "生命过低，承受 11 点伤害风险太大。"
+        if kind == "leave":
+            return (68 if gold < 30 else 56), "损失少量金币保全生命。"
+    if event_name == "Cleric":
+        if kind == "heal":
+            if ratio < 0.6:
+                return 90, "35 金币回复 25% 生命，残血时性价比极高。"
+            if ratio < 0.8:
+                return 58, "可小幅补血，按后续精英规划取舍。"
+            return 25, "生命已较充足，无需花钱回血。"
+        if kind == "purify":
+            rm = plan.best_target("remove")
+            if rm:
+                score = 94 if rm.value == 100 else (82 if ratio >= 0.6 else 66)
+                return score, f"低价删牌机会，优先移除「{rm.name}」。{rm.reason}"
+            return 55, "低价删牌，当前牌组移除收益一般。"
+        if kind == "leave":
+            return 42, "保留金币直接离开。"
+    return None
+
+
+def _evaluate(scene, kind, obj, data, ratio, gold, plan, relics):
     if scene == "neow":
         return _neow(kind, obj, ratio, gold)
     if scene in {"card_reward", "shop"} and kind == "card":
@@ -151,29 +347,18 @@ def _evaluate(scene, kind, obj, data, ratio, gold, plan):
                     105 if choice.value == 100 else 58
                 ), f"优先考虑移除「{choice.name}」。{choice.reason}"
         if kind == "relic":
-            return {
-                "Vajra": (100, "开战获得力量，多段攻击受益。"),
-                "Anchor": (88, "降低第一回合的防守压力。"),
-                "Bag of Marbles": (92, "首回合更容易打出爆发。"),
-                "Oddly Smooth Stone": (91, "提高格挡效率。"),
-                "Lantern": (87, "增加首回合可用能量。"),
-                "Bag of Preparation": (96, "增加首回合手牌选择。"),
-            }.get(_text(obj, "id"))
+            rid = _text(obj, "id")
+            if rid == "Lee's Waffle" and ratio < 0.6:
+                return 102, "当前生命偏低，华夫饼回满血并加 7 上限性价比极高。"
+            return SHOP_RELICS.get(rid)
         if kind == "potion":
-            return {
-                "Fire Potion": (68, "提供可控的单体伤害。"),
-                "Block Potion": (65, "应对突发高伤害。"),
-                "Explosive Potion": (67, "缓解多目标战斗压力。"),
-            }.get(_text(obj, "id"))
-    if scene == "event" and data.get("event") == "BigFish":
-        return {
-            "heal": (
-                91 if ratio < 0.7 else 35,
-                "生命偏低，优先补血。" if ratio < 0.7 else "当前恢复需求较低。",
-            ),
-            "max_hp": (70, "提高生命上限，收益稳定。"),
-            "relic_curse": (42, "遗物随机，诅咒会影响抽牌。"),
-        }.get(kind)
+            rid = _text(obj, "id")
+            if rid in {"BloodPotion", "Regen Potion"} and ratio < 0.55:
+                base, text = SHOP_POTIONS[rid]
+                return base + 12, text
+            return SHOP_POTIONS.get(rid)
+    if scene == "event":
+        return _event(data.get("event"), kind, obj, ratio, gold, plan, relics)
     if scene in GRID_SCENES and kind == "target":
         return plan.target(scene, obj)
     return None
@@ -265,7 +450,7 @@ def _decide(data, strategy):
                 reason = "金币不足" if price > gold else "当前不可选"
                 enabled = False
             else:
-                result = _evaluate(scene, kind, obj, data, ratio, gold, plan)
+                result = _evaluate(scene, kind, obj, data, ratio, gold, plan, relics)
                 if result is None:
                     partial = True
                     reason = "未评估，规则尚未覆盖，请自行判断。"

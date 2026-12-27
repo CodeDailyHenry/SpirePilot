@@ -87,8 +87,14 @@ def legal(state: State, *, forbid_clash: bool = False) -> Iterator[Action]:
     targets = [i for i, e in enumerate(state.enemies, 1) if e.hp]
     if not targets or state.pending or state.hp <= 0:
         return
+    if any(c.id == "Normality" for c in state.hand) and (state.cards_played or 0) >= 3:
+        return
+    buffs = dict(state.buffs)
+    entangled = "Entangled" in buffs
     for card in state.hand:
         if card.rule.get("unplayable") or cost(state, card) > state.energy:
+            continue
+        if entangled and card.kind == "attack":
             continue
         if card.id == "Clash" and (
             forbid_clash or any(c.kind != "attack" for c in state.hand)
@@ -141,19 +147,34 @@ def _apply_floor(state: State, action: Action) -> State:
 
 def _long_term_setup(state: State, turn: Resolution, incoming: int, damage: int) -> int:
     setup = turn.setup
-    # Permanent strength gained (excluding temporary Flex strength).
+    # Permanent strength and dexterity gained (excluding temporary Flex/DexLoss).
     perm_str = (turn.strength - turn.flex) - state.initial_perm_strength
     setup += perm_str * 35
+    dex_loss = turn.buffs.get("DexLoss", 0) - dict(state.initial_buffs).get("DexLoss", 0)
+    perm_dex = (turn.dexterity - dex_loss) - state.initial_dexterity
+    setup += perm_dex * 30
 
-    # Surviving enemies: permanent disarm, stripped artifact, and debuffs carrying over.
+    # Surviving enemies: permanent disarm, stripped artifact, split HP reduction, carry debuffs.
     for i, e in enumerate(turn.enemies):
         if not e.hp:
             continue
         setup += e.disarmed * 30 + e.stripped * 22
+        if e.split and e.max_hp > 0 and e.hp * 2 <= e.max_hp:
+            # Lowering a splitting slime's HP shrinks both spawned slimes.
+            setup += (e.max_hp // 2 - e.hp) * 6
         init_v, init_w = state.initial_debuffs[i]
         carry_v = max(0, min(e.vulnerable - 1, 3) - max(0, min(init_v - 1, 3)))
         carry_w = max(0, min(e.weak - 1, 3) - max(0, min(init_w - 1, 3)))
         setup += carry_v * 24 + carry_w * 22
+
+    # End-of-turn debuff curses remaining in hand (Doubt / Shame).
+    for c in turn.hand:
+        if c.rule.get("end_debuff"):
+            setup -= 14
+
+    # Self Forming Clay triggers grant +3 block next turn.
+    if turn.clay_triggers > state.clay_triggers:
+        setup += min(turn.clay_triggers - state.clay_triggers, 2) * 18
 
     # Newly activated powers this turn.
     init_buffs = dict(state.initial_buffs)

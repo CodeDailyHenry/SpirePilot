@@ -9,6 +9,14 @@ import com.megacrit.cardcrawl.events.AbstractEvent;
 import com.megacrit.cardcrawl.events.GenericEventDialog;
 import com.megacrit.cardcrawl.events.RoomEventDialog;
 import com.megacrit.cardcrawl.events.exordium.BigFish;
+import com.megacrit.cardcrawl.events.exordium.Cleric;
+import com.megacrit.cardcrawl.events.exordium.GoldenIdolEvent;
+import com.megacrit.cardcrawl.events.exordium.GoldenWing;
+import com.megacrit.cardcrawl.events.exordium.GoopPuddle;
+import com.megacrit.cardcrawl.events.exordium.LivingWall;
+import com.megacrit.cardcrawl.events.exordium.ScrapOoze;
+import com.megacrit.cardcrawl.events.exordium.ShiningLight;
+import com.megacrit.cardcrawl.events.exordium.Sssserpent;
 import com.megacrit.cardcrawl.map.MapEdge;
 import com.megacrit.cardcrawl.map.MapRoomNode;
 import com.megacrit.cardcrawl.neow.NeowEvent;
@@ -155,16 +163,61 @@ final class Choices {
                 || !(boolean)read(GenericEventDialog.class, null, "show")) return null;
         List<LargeDialogOptionButton> buttons = event.imageEventText.optionList;
         if (buttons == null || buttons.size() < 2) return null;
-        String[] fish = {"heal", "max_hp", "relic_curse"};
-        boolean known = event.getClass() == BigFish.class && buttons.size() == fish.length;
+        String[] kinds = eventKinds(event, buttons.size());
         for (int i = 0; i < buttons.size(); i++) {
             LargeDialogOptionButton b = buttons.get(i);
             if (b.pressed) return null;
-            options.add(option(known ? fish[i] : "unknown", b.msg, !b.isDisabled));
+            JsonObject item = option(kinds != null ? kinds[i] : "unknown", b.msg, !b.isDisabled);
+            if (event.getClass() == ScrapOoze.class && kinds != null && i == 0) {
+                item.addProperty("damage", (int)read(ScrapOoze.class, event, "dmg"));
+                item.addProperty("chance", (int)read(ScrapOoze.class, event, "relicObtainChance"));
+            }
+            options.add(item);
         }
         JsonObject result = scene("event", options);
         result.addProperty("event", event.getClass().getSimpleName());
         return result;
+    }
+
+    private static String[] eventKinds(AbstractEvent event, int count) throws ReflectiveOperationException {
+        Class<?> cls = event.getClass();
+        if (cls == BigFish.class && count == 3) {
+            return new String[]{"heal", "max_hp", "relic_curse"};
+        }
+        if (cls == GoldenWing.class && count == 3
+                && "INTRO".equals(String.valueOf(read(GoldenWing.class, event, "screen")))) {
+            return new String[]{"pray", "destroy", "leave"};
+        }
+        if (cls == GoldenIdolEvent.class) {
+            int num = (int)read(GoldenIdolEvent.class, event, "screenNum");
+            if (num == 0 && count == 2) return new String[]{"take_idol", "leave"};
+            if (num == 1 && count == 3) return new String[]{"injury", "damage", "max_hp_loss"};
+        }
+        if (cls == LivingWall.class && count == 3
+                && "INTRO".equals(String.valueOf(read(LivingWall.class, event, "screen")))) {
+            return new String[]{"forget", "change", "grow"};
+        }
+        if (cls == ShiningLight.class && count == 2
+                && "INTRO".equals(String.valueOf(read(ShiningLight.class, event, "screen")))) {
+            return new String[]{"enter", "leave"};
+        }
+        if (cls == ScrapOoze.class && count == 2
+                && (int)read(ScrapOoze.class, event, "screenNum") == 0) {
+            return new String[]{"reach", "leave"};
+        }
+        if (cls == Sssserpent.class && count == 2
+                && "INTRO".equals(String.valueOf(read(Sssserpent.class, event, "screen")))) {
+            return new String[]{"agree", "disagree"};
+        }
+        if (cls == GoopPuddle.class && count == 2
+                && "INTRO".equals(String.valueOf(read(GoopPuddle.class, event, "screen")))) {
+            return new String[]{"gather", "leave"};
+        }
+        if (cls == Cleric.class && count == 3
+                && (int)read(AbstractEvent.class, event, "screenNum") == 0) {
+            return new String[]{"heal", "purify", "leave"};
+        }
+        return null;
     }
 
     private static String roomType(MapRoomNode node) {

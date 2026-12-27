@@ -90,7 +90,7 @@ def test_stop_when_unplayable_and_mark_limited(sample):
         lambda s: s["relics"][0].update(id="Runic Dome"),
         lambda s: s["enemies"][0].update(powers={"Thorns": 3}),
         lambda s: s["enemies"][0].update(intent="UNKNOWN"),
-        lambda s: s["enemies"][0].update(id="SlimeBoss"),
+        lambda s: s["enemies"][0].update(id="TimeEater"),
         lambda s: s["player"].update(powers={"No Block": 1}),
         lambda s: s["player"].pop("energy"),
         lambda s: s["player"].update(energy=True),

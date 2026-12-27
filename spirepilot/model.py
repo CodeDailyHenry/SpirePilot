@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 CARDS = json.loads(Path(__file__).with_name("cards.json").read_text(encoding="utf-8"))
-# Passive modifiers already reflected in the snapshot, or outside the current turn.
+# Passive modifiers already reflected in the snapshot, outside the turn, or modeled explicitly.
 RELICS = {
     "Burning Blood",
     "Calipers",
@@ -52,6 +52,27 @@ RELICS = {
     "Molten Egg 2",
     "Toxic Egg 2",
     "Frozen Egg 2",
+    # Stage B Act I combat relics (verified via desktop-1.0.jar)
+    "Paper Frog",
+    "Champion Belt",
+    "Red Skull",
+    "Charon's Ashes",
+    "Orichalcum",
+    "Bronze Scales",
+    "Mercury Hourglass",
+    "Self Forming Clay",
+    "HornCleat",
+    "CaptainsWheel",
+    "ClockworkSouvenir",
+    "Blood Vial",
+    "SacredBark",
+    "Shuriken",
+    "Kunai",
+    "Ornamental Fan",
+    "Pen Nib",
+    "Nunchaku",
+    "InkBottle",
+    "Dead Branch",
 }
 ENEMIES = {
     "Cultist",
@@ -60,8 +81,10 @@ ENEMIES = {
     "FuzzyLouseDefensive",
     "AcidSlime_S",
     "AcidSlime_M",
+    "AcidSlime_L",
     "SpikeSlime_S",
     "SpikeSlime_M",
+    "SpikeSlime_L",
     "SlaverRed",
     "SlaverBlue",
     "Looter",
@@ -69,6 +92,22 @@ ENEMIES = {
     "GremlinFat",
     "GremlinThief",
     "GremlinTsundere",
+    "GremlinWarrior",
+    "GremlinWizard",
+    "FungiBeast",
+    "GremlinNob",
+    "Lagavulin",
+    "SlimeBoss",
+    "TheGuardian",
+    "Hexaghost",
+}
+# Vanilla Act I enemies whose legitimate non-attacking intent uses Intent.UNKNOWN.
+UNKNOWN_INTENT_ENEMIES = {
+    "AcidSlime_L",
+    "SpikeSlime_L",
+    "SlimeBoss",
+    "Hexaghost",
+    "GremlinWizard",
 }
 ATTACKS = {"ATTACK", "ATTACK_BUFF", "ATTACK_DEBUFF", "ATTACK_DEFEND"}
 PASSIVE = {
@@ -79,7 +118,35 @@ PASSIVE = {
     "DEFEND_BUFF",
     "DEFEND_DEBUFF",
     "ESCAPE",
+    "SLEEP",
     "STUN",
+}
+PLAYER_EXTRA_POWERS = {
+    "No Draw",
+    "Thorns",
+    "Pen Nib",
+    "Next Turn Block",
+    "Artifact",
+    "Entangled",
+    "DexLoss",
+    "Regeneration",
+}
+ENEMY_POWERS = {
+    "Strength",
+    "Vulnerable",
+    "Curl Up",
+    "Ritual",
+    "Weakened",
+    "Thievery",
+    "Artifact",
+    "Spore Cloud",
+    "Split",
+    "Angry",
+    "Anger",
+    "Metallicize",
+    "Regenerate",
+    "Mode Shift",
+    "Sharp Hide",
 }
 
 
@@ -113,6 +180,8 @@ class Card:
         rule = self.rule
         if rule.get("unplayable"):
             return "other"
+        if rule.get("status"):
+            return "status"
         if "damage" in rule or rule.get("use_block"):
             return "attack"
         return "power" if rule.get("power") else "skill"
@@ -144,6 +213,17 @@ class Enemy:
     ambiguous: bool = False
     disarmed: int = 0
     stripped: int = 0
+    id: str = ""
+    max_hp: int = 0
+    intent: str = ""
+    spore_cloud: int = 0
+    split: bool = False
+    angry: int = 0
+    anger: int = 0
+    metallicize: int = 0
+    regenerate: int = 0
+    mode_shift: int = 0
+    sharp_hide: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,8 +249,12 @@ class State:
     flex: int = 0
     initial_enemy_hp: int = 0
     initial_perm_strength: int = 0
+    initial_dexterity: int = 0
     initial_buffs: tuple[tuple[str, int], ...] = ()
     initial_debuffs: tuple[tuple[int, int], ...] = ()
+    cards_played: int | None = None
+    red_skull_active: bool = False
+    clay_triggers: int = 0
     pending: tuple[str, ...] = ()
     opaque: bool = False
     info_draws: int = 0
@@ -181,9 +265,25 @@ class State:
     def has_relic(self, rid: str) -> bool:
         return any(name == rid for name, _ in self.relics)
 
+    def relic_counter(self, rid: str) -> int | None:
+        for name, count in self.relics:
+            if name == rid:
+                return count
+        return None
+
 
 def intent_damage(base, weak, vulnerable):
     return max(0, base) * (3 if weak else 4) * (3 if vulnerable else 2) // 8
+
+
+def attack_damage(base, weak, vulnerable, paper_frog=False, pen_nib=False):
+    num = (
+        max(0, base)
+        * (2 if pen_nib else 1)
+        * (3 if weak else 4)
+        * (7 if (vulnerable and paper_frog) else 6 if vulnerable else 4)
+    )
+    return num // 16
 
 
 def _number(obj, key, low=0, high=9999):
@@ -216,8 +316,8 @@ def _powers(obj, allowed):
     for key in values:
         if key not in allowed:
             raise Unsupported(f"暂未支持状态 · {key}")
-        low = -999 if key in {"Strength", "Dexterity"} else 0
-        if key in {"Barricade", "Corruption", "No Draw"}:
+        low = -999 if key in {"Strength", "Dexterity", "DexLoss"} else 0
+        if key in {"Barricade", "Corruption", "No Draw", "Split", "Entangled"}:
             low = -1
         _number(values, key, low)
     return values
@@ -227,25 +327,17 @@ def _enemy(obj, vulnerable):
     kind = _text(obj, "id")
     if kind not in ENEMIES:
         raise Unsupported(f"暂未支持敌人 · {kind}")
-    powers = _powers(
-        obj,
-        {
-            "Strength",
-            "Vulnerable",
-            "Curl Up",
-            "Ritual",
-            "Weakened",
-            "Thievery",
-            "Artifact",
-        },
-    )
+    powers = _powers(obj, ENEMY_POWERS)
     intent = _text(obj, "intent")
     damage = _number(obj, "damage")
     hits = _number(obj, "hits", 0, 100)
+    passive = intent in PASSIVE or (
+        intent == "UNKNOWN" and kind in UNKNOWN_INTENT_ENEMIES
+    )
     if intent in ATTACKS:
         if not hits:
             raise Unsupported("缺少攻击次数")
-    elif intent not in PASSIVE or hits or damage:
+    elif not passive or hits or damage:
         raise Unsupported(f"无法确定意图 · {intent}")
     # Preserve the displayed value exactly. Inverting rounded Weak damage may
     # yield two possibilities, so flag subsequent changes to that intent.
@@ -261,9 +353,11 @@ def _enemy(obj, vulnerable):
         if intent_damage(base, weak, vulnerable) != damage:
             raise Unsupported("攻击基础值与面板不符")
         ambiguous = False
+    hp = _number(obj, "hp", 1)
+    max_hp = _number(obj, "max_hp", hp) if "max_hp" in obj else hp
     return Enemy(
         _text(obj, "name"),
-        _number(obj, "hp", 1),
+        hp,
         _number(obj, "block"),
         damage * hits,
         powers.get("Vulnerable", 0),
@@ -273,6 +367,19 @@ def _enemy(obj, vulnerable):
         weak,
         base,
         ambiguous,
+        0,
+        0,
+        kind,
+        max_hp,
+        intent,
+        powers.get("Spore Cloud", 0),
+        "Split" in powers,
+        powers.get("Angry", 0),
+        powers.get("Anger", 0),
+        powers.get("Metallicize", 0),
+        powers.get("Regenerate", 0),
+        powers.get("Mode Shift", 0),
+        powers.get("Sharp Hide", 0),
     )
 
 
@@ -289,7 +396,7 @@ def _parse(obj):
     powers = _powers(
         player,
         base_powers
-        | {"No Draw"}
+        | PLAYER_EXTRA_POWERS
         | {cid for cid, rule in CARDS.items() if "buff" in rule},
     )
     buffs = {}
@@ -316,7 +423,10 @@ def _parse(obj):
         rid = _text(relic, "id")
         if rid not in RELICS:
             raise Unsupported(f"暂未支持遗物 · {rid}")
-        relics.append((rid, _number(relic, "counter", -9999, 999999)))
+        counter = _number(relic, "counter", -9999, 999999)
+        relics.append((rid, counter))
+        if rid == "Pen Nib" and counter == 9 and "Pen Nib" not in buffs:
+            buffs["Pen Nib"] = 1
     hand = []
     for slot, item in enumerate(_items(obj, "hand", 10), 1):
         cid = _text(item, "id")
@@ -351,20 +461,30 @@ def _parse(obj):
                 if _number(item, field, -999) != expected:
                     raise Unsupported(f"基础属性不符 · {CARDS[cid]['name']} · {field}")
         hand.append(card)
+    cards_played = (
+        _number(obj, "cards_played", 0, 999) if "cards_played" in obj else None
+    )
+    if any(c.id == "Normality" for c in hand) and cards_played is None:
+        raise Unsupported("手牌含凡庸且缺少本回合已出牌数，请更新采集器")
     vulnerable = bool(powers.get("Vulnerable"))
     enemies = tuple(_enemy(e, vulnerable) for e in _items(obj, "enemies", 5))
     if not enemies:
         raise Unsupported("没有存活敌人")
     strikes = sum(1 for c in hand if c.rule.get("strike"))
     strength = powers.get("Strength", 0)
+    dexterity = powers.get("Dexterity", 0)
     flex = powers.get("Flex", 0)
     sorted_buffs = tuple(sorted(buffs.items()))
+    relic_tuple = tuple(relics)
+    red_skull_active = any(r == "Red Skull" for r, _ in relic_tuple) and (
+        hp <= player["max_hp"] // 2
+    )
     return State(
         hp,
         _number(player, "energy", 0, 99),
         _number(player, "block", 0, 999),
         strength,
-        powers.get("Dexterity", 0),
+        dexterity,
         bool(powers.get("Weakened")),
         bool(powers.get("Frail")),
         tuple(hand),
@@ -377,12 +497,15 @@ def _parse(obj):
         _number(obj, "draw_count") if "draw_count" in obj else None,
         _number(obj, "discard_count") if "discard_count" in obj else None,
         _number(obj, "exhume_count") if "exhume_count" in obj else None,
-        tuple(relics),
+        relic_tuple,
         flex,
         sum(e.hp for e in enemies),
         strength - flex,
+        dexterity,
         sorted_buffs,
         tuple((e.vulnerable, e.weak) for e in enemies),
+        cards_played,
+        red_skull_active,
     )
 
 

@@ -328,6 +328,12 @@ def stats(layout, raw):
         "Vulnerable": "易伤",
         "Dexterity": "敏捷",
         "Flex": "回合结束失去力量",
+        "Thorns": "荆棘",
+        "Pen Nib": "钢笔尖双倍",
+        "Artifact": "人工制品",
+        "Entangled": "缠绕",
+        "Next Turn Block": "下回合格挡",
+        "Regeneration": "再生",
     }
     effects = [
         f"{name} {p['powers'][key]}"
@@ -408,6 +414,14 @@ def board(layout, raw, result):
                 ("Curl Up", "蜷身"),
                 ("Artifact", "人工制品"),
                 ("Ritual", "仪式"),
+                ("Spore Cloud", "孢子云"),
+                ("Split", "分裂"),
+                ("Angry", "狂怒"),
+                ("Anger", "激怒"),
+                ("Metallicize", "金属化"),
+                ("Regenerate", "再生"),
+                ("Mode Shift", "模式转换"),
+                ("Sharp Hide", "尖刺外壳"),
             )
             if key in powers
         ]

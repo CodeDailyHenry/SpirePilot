@@ -25,6 +25,7 @@ Java 在 BaseMod 的 PostUpdate 回调中读取可见战斗对象和选择界面
 | `state.draw_count`、`state.discard_count` | 玩家可查的抽牌堆和弃牌堆张数。两个数量都为 0 时没有牌可抽 |
 | `state.exhume_count` | 消耗堆内排除发掘后可取回的牌数 |
 | `state.strike_count` | 完美打击按游戏标签统计手牌、抽牌堆和弃牌堆中的打击牌。缺失时该牌提示更新采集器 |
+| `state.cards_played` | 本回合已打出的牌数（`GameActionManager.cardsPlayedThisTurn.size()`），供凡庸（`Normality`）校验 3 张上限。缺失且手牌含凡庸时暂停提示更新采集器 |
 | `player.combust_cost` | 自燃说明中的总生命代价。旧版可按每次自燃造成 5 或 7 伤害反推，无法唯一确定时暂停 |
 | `enemies[].attack_base` | 当前可见攻击意图的每段基础值加力量，未计入虚弱和玩家易伤。仅在攻击意图下发送，先与面板值交叉校验，用于缴械等改变伤害的效果 |
 

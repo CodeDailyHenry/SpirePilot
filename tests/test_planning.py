@@ -209,3 +209,102 @@ def test_reward_upgrade_and_new_combat_coverage():
     assert decide(raw).pick == 1
     raw["options"][0].update(id="Immolate", label="燔祭")
     assert "暂未纳入" not in decide(raw).options[0].reason
+
+
+def test_golden_wing_example_and_act1_events():
+    wing = scene("golden_wing")
+    # Healthy HP prefers pray (remove Strike for 7 HP).
+    assert decide(wing).pick == 0
+    # Low HP prefers destroy (free gold).
+    wing["player"]["hp"] = 30
+    assert decide(wing).pick == 1
+
+    # GoldenIdolEvent stage 0 & stage 1.
+    ev = scene("event")
+    ev["event"] = "GoldenIdolEvent"
+    ev["player"]["hp"] = 70
+    ev["options"] = [
+        dict(kind="take_idol", label="拿走", enabled=True),
+        dict(kind="leave", label="离开", enabled=True),
+    ]
+    assert decide(ev).pick == 0
+    ev["options"] = [
+        dict(kind="injury", label="逃跑", enabled=True),
+        dict(kind="damage", label="砸烂", enabled=True),
+        dict(kind="max_hp_loss", label="躲藏", enabled=True),
+    ]
+    assert decide(ev).pick == 2
+    ev["relics"].append(dict(id="Omamori", counter=2))
+    assert decide(ev).pick == 0
+
+    # LivingWall, ShiningLight, ScrapOoze, Sssserpent, GoopPuddle, Cleric.
+    ev["relics"] = [dict(id="Burning Blood", counter=-1)]
+    ev["event"] = "LivingWall"
+    ev["options"] = [
+        dict(kind="forget", label="遗忘", enabled=True),
+        dict(kind="change", label="改变", enabled=True),
+        dict(kind="grow", label="成长", enabled=True),
+    ]
+    assert decide(ev).pick == 2  # Bash upgrade scores 90 >= 80
+
+    ev["event"] = "ShiningLight"
+    ev["options"] = [
+        dict(kind="enter", label="走进", enabled=True),
+        dict(kind="leave", label="离开", enabled=True),
+    ]
+    assert decide(ev).pick == 0
+    ev["player"]["hp"] = 20
+    assert decide(ev).pick == 1
+
+    ev["event"] = "ScrapOoze"
+    ev["player"]["hp"] = 70
+    ev["options"] = [
+        dict(kind="reach", label="伸手", enabled=True, damage=3, chance=25),
+        dict(kind="leave", label="离开", enabled=True),
+    ]
+    assert decide(ev).pick == 0
+    ev["options"][0]["damage"] = 60
+    assert decide(ev).pick == 1
+
+    ev["event"] = "Sssserpent"
+    ev["options"] = [
+        dict(kind="agree", label="同意", enabled=True),
+        dict(kind="disagree", label="反对", enabled=True),
+    ]
+    assert decide(ev).pick == 1
+    ev["relics"].append(dict(id="Omamori", counter=1))
+    assert decide(ev).pick == 0
+
+    ev["relics"] = [dict(id="Burning Blood", counter=-1)]
+    ev["event"] = "GoopPuddle"
+    ev["player"]["hp"] = 70
+    ev["options"] = [
+        dict(kind="gather", label="收集金币", enabled=True),
+        dict(kind="leave", label="放手吧", enabled=True),
+    ]
+    assert decide(ev).pick == 0
+    ev["player"]["hp"] = 14
+    assert decide(ev).pick == 1
+
+    ev["event"] = "Cleric"
+    ev["player"].update(hp=35, gold=100)
+    ev["options"] = [
+        dict(kind="heal", label="治疗", enabled=True),
+        dict(kind="purify", label="净化", enabled=True),
+        dict(kind="leave", label="离开", enabled=True),
+    ]
+    assert decide(ev).pick == 0
+    ev["player"]["hp"] = 75
+    assert decide(ev).pick == 1
+
+
+def test_expanded_shop_relics_and_potions():
+    raw = scene("shop")
+    raw["player"].update(hp=70, gold=250)
+    raw["options"] = [
+        dict(kind="relic", id="Paper Frog", label="纸蛙", price=150, enabled=True),
+        dict(kind="potion", id="Strength Potion", label="力量药水", price=50, enabled=True),
+        dict(kind="leave", label="离开", enabled=True),
+    ]
+    answer = decide(raw)
+    assert not answer.partial and answer.pick == 0

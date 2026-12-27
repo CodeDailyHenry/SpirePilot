@@ -1,0 +1,26 @@
+{
+  "run": "example-fungi",
+  "character": "IRONCLAD",
+  "act": 1,
+  "floor": 4,
+  "turn": 1,
+  "ascension": 7,
+  "draw_count": 6,
+  "discard_count": 0,
+  "exhume_count": 0,
+  "strike_count": 5,
+  "cards_played": 0,
+  "player": {"hp": 72, "max_hp": 88, "energy": 3, "block": 0, "powers": {}},
+  "relics": [{"id": "Burning Blood", "counter": -1}],
+  "hand": [
+    {"id": "Strike_R", "upgrades": 0, "cost": 1, "base_damage": 6},
+    {"id": "Strike_R", "upgrades": 0, "cost": 1, "base_damage": 6},
+    {"id": "Defend_R", "upgrades": 0, "cost": 1, "base_block": 5},
+    {"id": "Bash", "upgrades": 0, "cost": 2, "base_damage": 8},
+    {"id": "Pommel Strike", "upgrades": 0, "cost": 1, "base_damage": 9}
+  ],
+  "enemies": [
+    {"id": "FungiBeast", "name": "真菌兽", "hp": 24, "max_hp": 24, "block": 0, "intent": "ATTACK", "damage": 6, "hits": 1, "attack_base": 6, "powers": {"Spore Cloud": 2}},
+    {"id": "FungiBeast", "name": "真菌兽", "hp": 26, "max_hp": 26, "block": 0, "intent": "BUFF", "damage": 0, "hits": 0, "powers": {"Spore Cloud": 2}}
+  ]
+}
