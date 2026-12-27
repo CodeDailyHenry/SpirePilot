@@ -8,6 +8,7 @@ CARDS = json.loads(Path(__file__).with_name("cards.json").read_text(encoding="ut
 # Passive modifiers already reflected in the snapshot, or outside the current turn.
 RELICS = {
     "Burning Blood",
+    "Calipers",
     "Vajra",
     "Anchor",
     "Bag of Marbles",
@@ -141,6 +142,8 @@ class Enemy:
     # Raw per-hit damage after Strength, before Weak and Vulnerable.
     attack: int = 0
     ambiguous: bool = False
+    disarmed: int = 0
+    stripped: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,8 +165,21 @@ class State:
     draw_count: int | None
     discard_count: int | None
     exhume_count: int | None
+    relics: tuple[tuple[str, int], ...] = ()
+    flex: int = 0
+    initial_enemy_hp: int = 0
+    initial_perm_strength: int = 0
+    initial_buffs: tuple[tuple[str, int], ...] = ()
+    initial_debuffs: tuple[tuple[int, int], ...] = ()
     pending: tuple[str, ...] = ()
+    opaque: bool = False
+    info_draws: int = 0
+    info_bonus: int = 0
     setup: int = 0
+    max_hp_gain: int = 0
+
+    def has_relic(self, rid: str) -> bool:
+        return any(name == rid for name, _ in self.relics)
 
 
 def intent_damage(base, weak, vulnerable):
@@ -295,11 +311,12 @@ def _parse(obj):
         if len(costs) != 1:
             raise Unsupported("无法确定自燃的生命代价")
         buffs["combust_cost"] = costs[0]
+    relics = []
     for relic in _items(obj, "relics", 128):
         rid = _text(relic, "id")
         if rid not in RELICS:
             raise Unsupported(f"暂未支持遗物 · {rid}")
-        _number(relic, "counter", -9999, 999999)
+        relics.append((rid, _number(relic, "counter", -9999, 999999)))
     hand = []
     for slot, item in enumerate(_items(obj, "hand", 10), 1):
         cid = _text(item, "id")
@@ -339,11 +356,14 @@ def _parse(obj):
     if not enemies:
         raise Unsupported("没有存活敌人")
     strikes = sum(1 for c in hand if c.rule.get("strike"))
+    strength = powers.get("Strength", 0)
+    flex = powers.get("Flex", 0)
+    sorted_buffs = tuple(sorted(buffs.items()))
     return State(
         hp,
         _number(player, "energy", 0, 99),
         _number(player, "block", 0, 999),
-        powers.get("Strength", 0),
+        strength,
         powers.get("Dexterity", 0),
         bool(powers.get("Weakened")),
         bool(powers.get("Frail")),
@@ -352,11 +372,17 @@ def _parse(obj):
         player["max_hp"],
         hp,
         vulnerable,
-        tuple(sorted(buffs.items())),
+        sorted_buffs,
         _number(obj, "strike_count", strikes) if "strike_count" in obj else None,
         _number(obj, "draw_count") if "draw_count" in obj else None,
         _number(obj, "discard_count") if "discard_count" in obj else None,
         _number(obj, "exhume_count") if "exhume_count" in obj else None,
+        tuple(relics),
+        flex,
+        sum(e.hp for e in enemies),
+        strength - flex,
+        sorted_buffs,
+        tuple((e.vulnerable, e.weak) for e in enemies),
     )
 
 

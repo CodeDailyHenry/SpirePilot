@@ -369,3 +369,251 @@ def test_double_tap_does_not_guess_next_target_or_hand(targets):
     assert apply(state, Action(1, 2)).state.pending
     state = hand(targets, "Pommel Strike", powers={"Double Tap": 1})
     assert apply(state, Action(1, 1)).state.pending
+
+
+def test_sentry_pommel_strike_plays_first_without_faking_continuation(sample):
+    sample.update(floor=6, turn=11, ascension=7, draw_count=5, discard_count=3)
+    sample["player"].update(hp=70, max_hp=88, energy=3, block=0, powers={})
+    sample["enemies"] = [
+        dict(
+            id="Sentry",
+            name="哨卫",
+            hp=29,
+            block=0,
+            intent="DEBUFF",
+            damage=0,
+            hits=0,
+            powers={"Artifact": 1},
+        )
+    ]
+    sample["hand"] = [
+        dict(id="Dazed", cost=-2, upgrades=0),
+        dict(id="Strike_R", cost=1, upgrades=0),
+        dict(id="Strike_R", cost=1, upgrades=0),
+        dict(id="Pommel Strike", cost=1, upgrades=0),
+        dict(id="Strike_R", cost=1, upgrades=0),
+    ]
+    result = search(parse_state(sample))
+    assert not result.complete
+    assert [s.action for s in result.best.steps] == [Action(4, 1)]
+    assert result.best.outcome.remaining == 20
+    assert "重算" in outcome(result.best)
+    assert "穷举" not in summary(result)
+
+
+def test_clash_flex_and_deterministic_kill_beat_premature_draw(sample):
+    sample["player"].update(hp=70, max_hp=80, energy=3, powers={})
+    sample["enemies"][0].update(hp=50, intent="BUFF", damage=0, hits=0)
+    sample["hand"] = [
+        dict(id="Clash", cost=0, upgrades=0),
+        dict(id="Pommel Strike", cost=1, upgrades=0),
+        dict(id="Strike_R", cost=1, upgrades=0),
+    ]
+    best = search(parse_state(sample)).best
+    assert [s.action.slot for s in best.steps] == [1, 2]
+
+    sample["hand"] = [
+        dict(id="Flex", cost=0, upgrades=0),
+        dict(id="Pommel Strike", cost=1, upgrades=0),
+        dict(id="Strike_R", cost=1, upgrades=0),
+    ]
+    best = search(parse_state(sample)).best
+    assert [s.action.slot for s in best.steps] == [1, 2]
+
+    sample["enemies"][0]["hp"] = 15
+    sample["hand"] = [
+        dict(id="Pommel Strike", cost=1, upgrades=0),
+        dict(id="Strike_R", cost=1, upgrades=0),
+    ]
+    best = search(parse_state(sample)).best
+    assert best.outcome.won and not best.outcome.pending
+    assert [s.action.slot for s in best.steps] == [2, 1]
+
+
+def test_info_cards_play_early_and_draw_lifeline_beats_certain_death(sample):
+    sample.update(draw_count=6, discard_count=2, exhume_count=1)
+    sample["player"].update(hp=70, max_hp=80, energy=3, powers={})
+    sample["enemies"][0].update(hp=50, intent="BUFF", damage=0, hits=0)
+    for cid, fee in (
+        ("Infernal Blade", 1),
+        ("Havoc", 0),
+        ("Battle Trance", 0),
+        ("Exhume", 0),
+    ):
+        sample["hand"] = [
+            dict(id="Strike_R", cost=1, upgrades=0),
+            dict(id=cid, cost=fee, upgrades=1 if fee == 0 else 0),
+            dict(id="Strike_R", cost=1, upgrades=0),
+        ]
+        best = search(parse_state(sample)).best
+        assert best.steps[0].action.slot == 2, cid
+
+    # Headbutt before Pommel Strike when discard is non-empty.
+    sample["player"]["energy"] = 2
+    sample["hand"] = [
+        dict(id="Pommel Strike", cost=1, upgrades=0),
+        dict(id="Headbutt", cost=1, upgrades=0),
+    ]
+    assert search(parse_state(sample)).best.steps[0].action.slot == 2
+
+    # Guaranteed survival via continuation Defend still plays Shrug It Off first.
+    sample["player"].update(hp=10, max_hp=80, energy=2)
+    sample["enemies"][0].update(hp=50, intent="ATTACK", damage=20, hits=1)
+    sample["hand"] = [
+        dict(id="Defend_R", cost=1, upgrades=0),
+        dict(id="Shrug It Off", cost=1, upgrades=0),
+    ]
+    best = search(parse_state(sample)).best
+    assert [s.action.slot for s in best.steps] == [2]
+
+    # When all deterministic lines are lethal, drawing for a lifeline beats passing.
+    sample["enemies"][0].update(damage=30)
+    sample["hand"] = [dict(id="Shrug It Off", cost=1, upgrades=0)]
+    best = search(parse_state(sample)).best
+    assert [s.action.slot for s in best.steps] == [1]
+
+
+def test_hemokinesis_and_burning_blood_hp_thresholds(sample):
+    sample["enemies"][0].update(hp=50, intent="BUFF", damage=0, hits=0)
+    sample["player"].update(energy=1, powers={})
+    sample["hand"] = [
+        dict(id="Strike_R", cost=1, upgrades=0),
+        dict(id="Hemokinesis", cost=1, upgrades=0),
+    ]
+    # Full HP with Burning Blood -> Hemokinesis wins.
+    sample["player"].update(hp=88, max_hp=88)
+    assert search(parse_state(sample)).best.steps[0].action.slot == 2
+    # Healthy HP with Burning Blood -> Hemokinesis still wins.
+    sample["player"].update(hp=60, max_hp=88)
+    assert search(parse_state(sample)).best.steps[0].action.slot == 2
+    # Critical HP (12/88) -> switches to survival mode, prefers Strike.
+    sample["player"].update(hp=12, max_hp=88)
+    assert search(parse_state(sample)).best.steps[0].action.slot == 1
+
+    # Full HP with Burning Blood, enemy attacks for 5: Defend still beats Strike.
+    sample["player"].update(hp=88, max_hp=88)
+    sample["enemies"][0].update(intent="ATTACK", damage=5, hits=1)
+    sample["hand"] = [
+        dict(id="Strike_R", cost=1, upgrades=0),
+        dict(id="Defend_R", cost=1, upgrades=0),
+    ]
+    assert search(parse_state(sample)).best.steps[0].action.slot == 2
+
+
+def test_long_term_setup_armaments_powers_and_retained_block(sample):
+    sample["enemies"][0].update(hp=60, intent="BUFF", damage=0, hits=0)
+    sample["player"].update(hp=70, max_hp=80, energy=1, powers={})
+
+    # Armaments upgrades Bash over Strike when 1 energy remains.
+    sample["hand"] = [
+        dict(id="Armaments", cost=1, upgrades=0),
+        dict(id="Strike_R", cost=1, upgrades=0),
+        dict(id="Bash", cost=2, upgrades=0),
+    ]
+    sample["hand"][1]["cost"] = 2
+    best = search(parse_state(sample)).best
+    assert best.steps[0].action == Action(1, choice=3)
+
+    # Armaments upgrades cheaper Body Slam and plays it for 0 cost.
+    sample["hand"] = [
+        dict(id="Armaments", cost=1, upgrades=0),
+        dict(id="Body Slam", cost=1, upgrades=0),
+        dict(id="Bash", cost=2, upgrades=0),
+    ]
+    best = search(parse_state(sample)).best
+    assert [s.action for s in best.steps] == [Action(1, choice=2), Action(2, 1)]
+
+    # Armaments does not waste energy when no hand card can be upgraded.
+    sample["hand"] = [
+        dict(id="Armaments", cost=1, upgrades=0),
+        dict(id="Bash", cost=2, upgrades=1),
+    ]
+    assert not search(parse_state(sample)).best.steps
+
+    # Disarm, Metallicize, Combust, Berserk, Brutality, Dual Wield do not pass.
+    for cards, energy in (
+        ([dict(id="Disarm", cost=1, upgrades=0)], 1),
+        ([dict(id="Metallicize", cost=1, upgrades=0)], 1),
+        ([dict(id="Combust", cost=1, upgrades=0)], 1),
+        ([dict(id="Berserk", cost=0, upgrades=0)], 0),
+        ([dict(id="Brutality", cost=0, upgrades=0)], 0),
+        (
+            [
+                dict(id="Dual Wield", cost=1, upgrades=0),
+                dict(id="Demon Form", cost=3, upgrades=0),
+            ],
+            1,
+        ),
+    ):
+        sample["player"]["energy"] = energy
+        sample["hand"] = cards
+        assert search(parse_state(sample)).best.steps, cards[0]["id"]
+
+    # Spot Weakness plays against attacking enemy even without attacks in hand.
+    sample["player"].update(energy=1, powers={})
+    sample["enemies"][0].update(intent="ATTACK", damage=6, hits=1)
+    sample["hand"] = [dict(id="Spot Weakness", cost=1, upgrades=0)]
+    assert search(parse_state(sample)).best.steps
+
+    # Limit Break plays with existing Strength, and Flex+Limit Break gains permanent Strength.
+    sample["enemies"][0].update(intent="BUFF", damage=0, hits=0)
+    sample["player"].update(energy=1, powers={"Strength": 3})
+    sample["hand"] = [dict(id="Limit Break", cost=1, upgrades=0)]
+    assert search(parse_state(sample)).best.steps
+    sample["player"].update(energy=1, powers={})
+    sample["hand"] = [
+        dict(id="Flex", cost=0, upgrades=0),
+        dict(id="Limit Break", cost=1, upgrades=0),
+    ]
+    assert [s.action.slot for s in search(parse_state(sample)).best.steps] == [1, 2]
+
+    # Barricade and Calipers value retained spare block.
+    sample["player"].update(energy=1, powers={"Barricade": -1})
+    sample["hand"] = [dict(id="Defend_R", cost=1, upgrades=0)]
+    assert search(parse_state(sample)).best.steps
+
+    sample["player"].update(energy=2, powers={})
+    sample["relics"] = [dict(id="Calipers", counter=-1)]
+    sample["hand"] = [dict(id="Impervious", cost=2, upgrades=0)]
+    assert search(parse_state(sample)).best.steps
+
+
+def test_feed_kill_and_exhaust_targeting_priority(sample):
+    sample["player"].update(hp=70, max_hp=80, energy=2, powers={})
+    sample["enemies"][0].update(hp=6, intent="BUFF", damage=0, hits=0)
+    sample["hand"] = [
+        dict(id="Strike_R", cost=1, upgrades=0),
+        dict(id="Feed", cost=1, upgrades=0),
+    ]
+    best = search(parse_state(sample)).best
+    assert best.outcome.won and best.outcome.max_hp_gain == 3
+    assert [s.action.slot for s in best.steps] == [2]
+
+    # True Grit+ prefers exhausting Wound over Strike and Strike over Inflame.
+    sample["enemies"][0].update(hp=50, intent="ATTACK", damage=9, hits=1)
+    sample["player"]["energy"] = 1
+    sample["hand"] = [
+        dict(id="True Grit", cost=1, upgrades=1),
+        dict(id="Inflame", cost=1, upgrades=0),
+        dict(id="Strike_R", cost=1, upgrades=0),
+        dict(id="Wound", cost=-2, upgrades=0),
+    ]
+    assert search(parse_state(sample)).best.steps[0].action == Action(1, choice=4)
+
+    sample["hand"] = [
+        dict(id="True Grit", cost=1, upgrades=1),
+        dict(id="Inflame", cost=1, upgrades=0),
+        dict(id="Strike_R", cost=1, upgrades=0),
+    ]
+    assert search(parse_state(sample)).best.steps[0].action == Action(1, choice=3)
+
+    # Burning Pact prefers exhausting Wound over core card.
+    sample.update(draw_count=5, discard_count=1)
+    sample["enemies"][0].update(intent="BUFF", damage=0, hits=0)
+    sample["player"]["energy"] = 2
+    sample["hand"] = [
+        dict(id="Burning Pact", cost=1, upgrades=0),
+        dict(id="Inflame", cost=1, upgrades=0),
+        dict(id="Wound", cost=-2, upgrades=0),
+    ]
+    assert search(parse_state(sample)).best.steps[0].action == Action(1, choice=3)

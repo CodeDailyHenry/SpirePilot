@@ -67,10 +67,11 @@ def reason(result: Result):
     if o.pending:
         return "、".join(o.pending) + "。仅列出当前可判断的步骤，请等新局面后重算。"
     change = f"净回复 {o.healed}" if o.healed else f"净掉血 {o.loss}"
+    max_hp = f"，最大生命 +{o.max_hp_gain}" if o.max_hp_gain else ""
     if o.ended:
-        return f"结束回合后由持续伤害或反伤击杀，预计{change}。"
+        return f"结束回合后由持续伤害或反伤击杀，预计{change}{max_hp}。"
     if o.won:
-        return f"清除全部威胁，预计{change}。无需结束回合。"
+        return f"清除全部威胁，预计{change}{max_hp}。无需结束回合。"
     if result.conditional and not best.steps:
         warning = "直接结束有致命风险。" if o.lethal else ""
         return warning + "以下效果需结算后重算。" + " / ".join(result.conditional)
@@ -79,11 +80,17 @@ def reason(result: Result):
     if not best.steps:
         return "继续出牌未改善本回合的战损或击杀结果。"
     saved = result.baseline.loss - o.loss
-    benefit = (
-        f"比直接结束回合少掉 {saved} 点生命。"
-        if saved > 0
-        else f"敌方剩余 {o.remaining} 点生命。"
-    )
+    if saved > 0:
+        benefit = f"比直接结束回合少掉 {saved} 点生命。"
+    elif o.remaining < result.baseline.remaining:
+        extra = f"以 {o.loss - result.baseline.loss} 点生命换取" if saved < 0 else ""
+        benefit = f"{extra}敌方剩余 {o.remaining} 点生命。"
+    elif o.setup > 0:
+        benefit = "已建立后续回合收益。"
+    else:
+        benefit = f"敌方剩余 {o.remaining} 点生命。"
+    if max_hp:
+        benefit += f"最大生命 +{o.max_hp_gain}。"
     note = next((s for s in result.conditional if "需采集器" in s), "")
     return f"剩余攻击 {o.incoming}，格挡 {o.block}。{benefit}" + note
 

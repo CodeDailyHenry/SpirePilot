@@ -341,7 +341,8 @@ def stats(layout, raw):
 def recommendation(layout, result):
     best = result.best
     first = best.steps[0] if best.steps else None
-    panel = box(layout, "warning" if best.outcome.lethal else "reco", 14, 8)
+    lethal_now = best.outcome.lethal and not best.outcome.pending
+    panel = box(layout, "warning" if lethal_now else "reco", 14, 8)
     title = row(panel)
     title.addWidget(
         label(
@@ -355,9 +356,7 @@ def recommendation(layout, result):
     )
     title.addStretch()
     prefix = "直接结束 · " if result.conditional and not first else ""
-    title.addWidget(
-        label(prefix + outcome(best), "coral" if best.outcome.lethal else "tag")
-    )
+    title.addWidget(label(prefix + outcome(best), "coral" if lethal_now else "tag"))
     action = row(panel)
     action.addWidget(
         label(
@@ -454,5 +453,10 @@ def alternatives(layout, result):
         item = row(choices)
         item.addWidget(label(line(candidate), "", True), 1)
         item.addWidget(
-            label(outcome(candidate), "coral" if candidate.outcome.loss else "mint")
+            label(
+                outcome(candidate),
+                "coral"
+                if candidate.outcome.loss and not candidate.outcome.pending
+                else "mint",
+            )
         )
