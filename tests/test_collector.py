@@ -293,6 +293,20 @@ def test_selection_ids_match_installed_watcher_and_temp_cards():
     assert len(temp_ids) == 9
     assert temp_ids <= set(CARDS)
 
+    colorless_classes = [
+        f"com.megacrit.cardcrawl.cards.colorless.{cls}"
+        for cls in ("Bite", "Apparition", "RitualDagger", "JAX", "Madness")
+    ]
+    out_c = subprocess.check_output(
+        [javap, "-constants", "-classpath", game, *colorless_classes], timeout=30
+    )
+    event_colorless_ids = {
+        cid.decode("ascii")
+        for cid in re.findall(rb'String ID = "([^"]+)";', out_c)
+    }
+    assert event_colorless_ids == {"Bite", "Ghostly", "RitualDagger", "J.A.X.", "Madness"}
+    assert event_colorless_ids <= set(CARDS)
+
 
 def test_act1_to_act3_constants_match_installed_game_jar():
     """Verify all Acts I-III monster/relic/potion/status/curse/event IDs against desktop-1.0.jar."""

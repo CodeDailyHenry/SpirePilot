@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__, views
-from .builds import FOCUSES, MODES, Strategy
+from .builds import MODES, Strategy, focuses_for
 from .combat import search
 from .decision import evaluate
 from .model import Unsupported, parse_state
@@ -46,6 +46,9 @@ SCENES = [
     ("篝火  ·  休息与锻造", "campfire.json"),
     ("商店  ·  购买与离开", "shop.json"),
     ("事件  ·  大鱼", "event.json"),
+    ("静默猎手  ·  毒系催化剂斩杀", "silent_poison.json"),
+    ("故障机器人  ·  黑暗球双重释放", "defect_orbs.json"),
+    ("观者  ·  平静转愤怒连招", "watcher_stance.json"),
 ]
 
 
@@ -73,6 +76,8 @@ class Window(QWidget):
         self.strategy_rev = 0
         # Separate controls for live play, sandbox examples and replay experiments.
         self.strategies = [Strategy(), Strategy(), Strategy()]
+        self.mode_chars = ["IRONCLAD", "IRONCLAD", "IRONCLAD"]
+        self._focus_char = "IRONCLAD"
         self.sock = None
         if source_mode != "v2":
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -141,7 +146,7 @@ class Window(QWidget):
         self.focus = QComboBox()
         for widget, options, title in (
             (self.policy, MODES, "构筑模式"),
-            (self.focus, FOCUSES, "目标流派"),
+            (self.focus, focuses_for("IRONCLAD"), "目标流派"),
         ):
             widget.setAccessibleName(title)
             for key, title in options.items():
@@ -197,7 +202,30 @@ class Window(QWidget):
         self.picker.blockSignals(False)
         self.refresh()
 
+    def _populate_focuses(self, character: str):
+        if character == self._focus_char:
+            return
+        self._focus_char = character
+        self.focus.blockSignals(True)
+        self.focus.clear()
+        for key, title in focuses_for(character).items():
+            self.focus.addItem(title, key)
+        self.focus.blockSignals(False)
+
+    def sync_character(self, character: str):
+        if not isinstance(character, str) or not character:
+            return
+        allowed = focuses_for(character)
+        if self.mode_chars[self.mode] != character:
+            self.mode_chars[self.mode] = character
+            cur = self.strategies[self.mode]
+            if cur.focus and cur.focus not in allowed:
+                self.strategies[self.mode] = Strategy()
+        self.show_strategy()
+
     def show_strategy(self):
+        char = self.mode_chars[self.mode]
+        self._populate_focuses(char)
         strategy = self.strategies[self.mode]
         self.scope.setText(("本局策略", "示例策略", "重算策略")[self.mode])
         active = self.mode != 0 or self.live_run is not None
@@ -214,7 +242,10 @@ class Window(QWidget):
 
     def change_strategy(self):
         mode = self.policy.currentData()
-        focus = None if mode == "auto" else self.focus.currentData() or "strength"
+        allowed = focuses_for(self.mode_chars[self.mode])
+        default_focus = next(iter(allowed))
+        picked = self.focus.currentData()
+        focus = None if mode == "auto" else (picked if picked in allowed else default_focus)
         self.strategies[self.mode] = Strategy(mode, focus)
         self.strategy_rev += 1
         if self.mode == 0 and self.tcp_server is not None and self.tcp_connected:
@@ -282,6 +313,8 @@ class Window(QWidget):
         except (OSError, ValueError, sqlite3.Error) as error:
             self.render(message=f"无法读取局面 · {error}")
             return
+        if isinstance(raw, dict) and isinstance(raw.get("character"), str):
+            self.sync_character(raw["character"])
         if isinstance(raw, dict) and raw.get("scene", "combat") != "combat":
             decision = evaluate(
                 raw,

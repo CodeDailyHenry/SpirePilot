@@ -10,16 +10,15 @@
 
 ## 进度（2026-12-28）
 
-[桌面助手 v0.9.0](spirepilot/__init__.py) 搭配[采集器 v0.4.0](collector/ModTheSpire.json)，两个版本号有意不同。已完成重构方案 PR 1 ～ PR 7 全部开发、本机 `desktop-1.0.jar` 常量/反射校验、Mod JAR 构建与 Windows 桌面打包端到端验证：
-- **PR 1 (`v0.6.0`)**：抽离纯决策入口 [decision.py](spirepilot/decision.py)，选路接入 `Plan.gaps`/药水/首领，SQLite 新增 `actions` 审计表。
-- **PR 2 (`v0.6.1` / Mod `v0.3.0`)**：新增回环 TCP v2 双向桥接（[server.py](spirepilot/server.py) + `--serve` + [BridgeClient](collector/src/spirepilot/BridgeClient.java)），桌面端强制单一实时数据源。
-- **PR 3 (`v0.6.2` / Mod `v0.3.1`)**：新增 [ActionCatalog](collector/src/spirepilot/ActionCatalog.java) 实例映射与 [HudRenderer](collector/src/spirepilot/HudRenderer.java) 原生游戏内目标高亮（`F8` 显隐）。
-- **PR 4 (`v0.7.0` / Mod `v0.3.2`)**：新增 [ActionExecutor](collector/src/spirepilot/ActionExecutor.java) 幂等单步执行器（`F9`）与 `F7` 演练模式。
-- **PR 5 (`v0.7.1` / Mod `v0.3.3`)**：新增 [AutoDriver](collector/src/spirepilot/AutoDriver.java) 单场战斗自动运行（`F10`，停在奖励页、药水、战斗选牌与手动优先交还）。
-- **PR 6 (`v0.8.0` / Mod `v0.3.4`)**：补齐第一章完整非战斗流程（奖励列表、首领遗物、宝箱、商店、篝火、祭坛事件、跨章继续与 `F11` 整章自动）。
-- **PR 7 (`v0.9.0` / Mod `v0.4.0`)**：新增声明式能力表 [capabilities.py](spirepilot/capabilities.py)，扩章至第 1～3 章全部 62 种实战敌人、149 个遗物、48 个原版事件及 `act3` / `heart` 目标切换。
+[桌面助手 v1.0.0](spirepilot/__init__.py) 搭配[采集器 v0.5.0](collector/ModTheSpire.json)，两个版本号有意不同。已完成 PR 1 ～ PR 7 重构、实机反馈修复（`v0.9.1` / Mod `v0.4.1`）以及**全四角色全链路补全**（PR 8 ～ PR 11）、本机 `desktop-1.0.jar` 全常量/反射校验、Mod JAR 构建与 Windows 桌面打包端到端验证：
+- **PR 1 ～ PR 7 (`v0.6.0`～`v0.9.0` / Mod `v0.3.0`～`v0.4.0`)**：抽离纯决策入口 [decision.py](spirepilot/decision.py)、TCP v2 双向桥接、游戏内原生 HUD（`F8`）、单步执行（`F9`）/演练（`F7`）、单战自动（`F10`）、整章自动（`F11`）、第 1～3 章全 62 种敌人与 48 个原版事件及 `act3`/`heart` 目标。
+- **实机热修 (`v0.9.1` / Mod `v0.4.1`)**：修复 `F7` 演练与实机幂等锁冲突、无鼠标悬停非战斗直派（地图/选牌/网格/首领）、分离超时与 GUI `actions` 入库，新增 [DebugLog](collector/src/spirepilot/DebugLog.java)（`%LOCALAPPDATA%\SpirePilot\mod.log`）。
+- **PR 8 (`v0.10.0` / Mod `v0.4.2`)**：泛化多角色架构并补全**静默猎手**（[silent.py](spirepilot/silent.py) 75/75 绿牌 + `Shiv`、中毒回合前结算、尸爆、小刀、弃牌、幽魂形态、11 件遗物与 3 种药水）。
+- **PR 9 (`v0.11.0` / Mod `v0.4.3`)**：补全**故障机器人**（[defect.py](spirepilot/defect.py) 75/75 蓝牌、闪电/冰霜/黑暗/等离子充能球状态机与集中/激发/被动、回响形态、爪击、9 件遗物与 3 种药水，采集器新增 `orbs`/`orb_slots`/`frost_channeled`/`lightning_channeled`）。
+- **PR 10 (`v0.12.0` / Mod `v0.4.4`)**：补全**观者**（[watcher.py](spirepilot/watcher.py) 75/75 紫牌 + 全部 9 张 `tempCards`、平静/愤怒/神格姿态切换、真言、预见、渎神非斩杀防自杀、9 件遗物与 3 种药水，采集器新增 `stance`/`mantra_gained`/`last_card_type`）。
+- **PR 11 (`v1.0.0` / Mod `v0.5.0`)**：补齐 5 张第 2～3 章事件无色牌（吸血/灵体/仪式匕首/J.A.X./疯狂），Qt 桌面端按角色动态切换流派下拉与充能球/姿态面板，更新全套文档并产出最终 `SpirePilot.jar`（`v0.5.0`）与 `dist\v1.0.0\SpirePilot\SpirePilot.exe`。
 
-当前待退出游戏运行 `install-mod.cmd` 更新 Mod 至 `v0.4.0` 后进行整体验收，详见[第五轮复核清单](docs/playtest.md)。不要将自动测试通过标为用户已验收。
+当前待退出游戏运行 `install-mod.cmd` 更新 Mod 至 `v0.5.0` 后进行整体验收，详见[第六轮复核清单](docs/playtest.md)。不要将自动测试通过标为用户已验收。
 
 ## 下一步 · 实机复核与回归
 
@@ -42,7 +41,7 @@
 |---|---|
 | 采集与通信 | [Collector](collector/src/spirepilot/Collector.java)、[Choices](collector/src/spirepilot/Choices.java)、[ActionCatalog](collector/src/spirepilot/ActionCatalog.java)、[HudRenderer](collector/src/spirepilot/HudRenderer.java)、[ActionExecutor](collector/src/spirepilot/ActionExecutor.java) 与 [AutoDriver](collector/src/spirepilot/AutoDriver.java) 负责游戏内采集、动作绑定、HUD 绘制与受限执行（`F7`/`F8`/`F9`/`F10`/`F11`）。[Publisher](collector/src/spirepilot/Publisher.java) 保留 UDP 47321 只读兼容，[BridgeClient](collector/src/spirepilot/BridgeClient.java) + [server.py](spirepilot/server.py) 通过 TCP 47322 双向通信。字段与失效条件见[协议](docs/protocol.md) |
 | 决策与能力 | [decision.py](spirepilot/decision.py) 为纯决策统一入口，[capabilities.py](spirepilot/capabilities.py) 声明支持的角色、章节（1～3）、场景与目标（`act3`/`heart`） |
-| 构筑 | [ironclad.py](spirepilot/ironclad.py) 定义选牌效果与权重，[builds.py](spirepilot/builds.py) 的 `Plan` 按牌组与遗物计算短板、方向和保留目标。规则范围见[覆盖说明](docs/coverage.md) |
+| 构筑 | [ironclad.py](spirepilot/ironclad.py)、[silent.py](spirepilot/silent.py)、[defect.py](spirepilot/defect.py)、[watcher.py](spirepilot/watcher.py) 定义四职业选牌效果与权重，[builds.py](spirepilot/builds.py) 的 `Plan` 按牌组与遗物计算短板、方向和保留目标。规则范围见[覆盖说明](docs/coverage.md) |
 | 非战斗建议 | [planning.py](spirepilot/planning.py) 处理可用性、并列、局部比较和历史建议展示。[routes.py](spirepilot/routes.py) 比较可达路线 |
 | 战斗 | [model.py](spirepilot/model.py) 校验快照，[cards.json](spirepilot/cards.json) 定义卡牌规则，[effects.py](spirepilot/effects.py) 处理单次出牌和回合末效果，[combat.py](spirepilot/combat.py) 搜索单回合出牌顺序 |
 | 实时界面与回放 | [window.py](spirepilot/window.py) 管理视图和计算失效，[views.py](spirepilot/views.py) 展示结果，[sync.py](spirepilot/sync.py) 接收快照并存入 SQLite。`session + version` 用于快照去重，`state.run` 标识本次加载的玩家实例，重新读档可能变化 |

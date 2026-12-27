@@ -46,7 +46,7 @@ public final class Collector implements PostUpdateSubscriber {
     private boolean loggedError;
 
     public static void initialize() {
-        DebugLog.log("INIT SpirePilot Mod v0.4.4");
+        DebugLog.log("INIT SpirePilot Mod v0.5.0");
         Collector collector = new Collector();
         BaseMod.subscribe(collector);
         BaseMod.subscribe(collector.hud);

@@ -224,3 +224,48 @@ def test_act2_act3_events_and_heart_vs_act3_goal():
     camp_heart = dict(camp, goal="heart")
     assert decide(camp_heart).pick == 2
     assert evaluate(camp_heart, decision_id="c3-1").best.executable is True
+
+
+def test_act23_event_colorless_cards_in_combat():
+    raw = _combat(
+        2,
+        [
+            {"id": "Bite", "upgrades": 0, "cost": 1},
+            {"id": "Ghostly", "upgrades": 0, "cost": 1},
+            {"id": "RitualDagger", "upgrades": 0, "cost": 1, "base_damage": 21},
+            {"id": "J.A.X.", "upgrades": 0, "cost": 0},
+            {"id": "Madness", "upgrades": 0, "cost": 1},
+        ],
+        [
+            {
+                "id": "Cultist",
+                "name": "邪教徒",
+                "hp": 40,
+                "max_hp": 50,
+                "block": 0,
+                "intent": "ATTACK",
+                "damage": 30,
+                "hits": 1,
+                "attack_base": 30,
+                "powers": {},
+            }
+        ],
+        energy=4,
+        hp=40,
+    )
+    state = parse_state(raw)
+    # Bite heals 2 HP and deals 7 damage.
+    s1 = apply(state, Action(1, 1))
+    assert s1.damage == 7 and s1.state.hp == 42
+    # Ghostly (Apparition) grants IntangiblePlayer -> 30 incoming clamped to 1!
+    s2 = apply(s1.state, Action(2))
+    assert dict(s2.state.buffs).get("IntangiblePlayer") == 1
+    # RitualDagger uses live base_damage=21!
+    s3 = apply(s2.state, Action(3, 1))
+    assert s3.damage == 21
+    # J.A.X. pays 3 HP for +2 Strength.
+    s4 = apply(s3.state, Action(4))
+    assert s4.state.hp == 39 and s4.state.strength == 2
+    # Madness reduces sole remaining card (if any) cleanly.
+    s5 = apply(s4.state, Action(5))
+    assert s5.played.events

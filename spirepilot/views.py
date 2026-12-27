@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .capabilities import CHARACTER_NAMES
 from .model import ATTACKS
 from .planning import TITLES
 from .presentation import card_name, intent, line, outcome, play_text, reason
@@ -166,8 +167,9 @@ class ChoicePane(QWidget):
         heading.addWidget(label(TITLES[advice.scene], "title"))
         heading.addStretch()
         where = "开局" if not raw["floor"] else f"第 {raw['floor']} 层"
+        hero = CHARACTER_NAMES.get(raw.get("character", "IRONCLAD"), str(raw.get("character", "")))
         heading.addWidget(
-            label(f"铁甲战士   /   进阶 {raw['ascension']}   /   {where}", "muted")
+            label(f"{hero}   /   进阶 {raw['ascension']}   /   {where}", "muted")
         )
         p = raw["player"]
         strip = box(layout, "panel", 7, 7, True)
@@ -295,7 +297,7 @@ class BattlePane(QWidget):
 def stats(layout, raw):
     p = raw["player"]
     title = row(layout)
-    hero = "铁甲战士" if raw["character"] == "IRONCLAD" else str(raw["character"])
+    hero = CHARACTER_NAMES.get(raw.get("character", "IRONCLAD"), str(raw.get("character", "")))
     header = label(f"{hero}   ·   进阶 {raw['ascension']}", "white")
     header.setToolTip(
         "\n".join(
@@ -312,11 +314,21 @@ def stats(layout, raw):
         )
     )
     strip = box(layout, "panel", 10, 8, True)
+    fourth_key, fourth_val = ("力量", p["powers"].get("Strength", 0))
+    if raw.get("character") == "DEFECT" and "Focus" in p["powers"]:
+        fourth_key, fourth_val = ("集中", p["powers"]["Focus"])
+    elif raw.get("character") == "THE_SILENT" and "Dexterity" in p["powers"]:
+        fourth_key, fourth_val = ("敏捷", p["powers"]["Dexterity"])
+    elif raw.get("stance") and raw["stance"] != "Neutral":
+        stance_zh = {"Calm": "平静", "Wrath": "愤怒", "Divinity": "神格"}.get(
+            raw["stance"], raw["stance"]
+        )
+        fourth_key, fourth_val = ("姿态", stance_zh)
     for key, value, color in (
         ("生命", f"{p['hp']}/{p['max_hp']}", "coral"),
         ("能量", p["energy"], "amber"),
         ("格挡", p["block"], "blue"),
-        ("力量", p["powers"].get("Strength", 0), "mint"),
+        (fourth_key, fourth_val, "mint"),
     ):
         strip.addStretch()
         strip.addWidget(label(key, color))
@@ -326,7 +338,9 @@ def stats(layout, raw):
         "Weakened": "虚弱",
         "Frail": "脆弱",
         "Vulnerable": "易伤",
+        "Strength": "力量",
         "Dexterity": "敏捷",
+        "Focus": "集中",
         "Flex": "回合结束失去力量",
         "Thorns": "荆棘",
         "Pen Nib": "钢笔尖双倍",
@@ -335,14 +349,41 @@ def stats(layout, raw):
         "Next Turn Block": "下回合格挡",
         "Regeneration": "再生",
         "Plated Armor": "多层护甲",
+        "IntangiblePlayer": "无实体",
+        "Buffer": "缓冲",
+        "Blur": "残影",
+        "Accuracy": "精准",
+        "After Image": "余像",
+        "Noxious Fumes": "毒雾",
+        "Thousand Cuts": "凌迟",
+        "Envenom": "涂毒",
+        "Echo Form": "回响形态",
+        "Electro": "电动力学",
+        "Loop": "循环",
+        "Controlled": "心灵堡垒",
+        "Adaptation": "猛虎下山",
+        "Mantra": "真言",
+        "Vigor": "活力",
+        "LikeWaterPower": "如水",
+        "OmegaPower": "欧米伽",
     }
     effects = [
         f"{name} {p['powers'][key]}"
         for key, name in names.items()
-        if key in p["powers"]
+        if key in p["powers"] and not (key == "Strength" and fourth_key == "力量")
     ]
     if effects:
         layout.addWidget(label("   ·   ".join(effects), "amber", True))
+    if raw.get("orbs") or raw.get("orb_slots", 0) > 0:
+        orb_zh = {"Lightning": "闪电", "Frost": "冰霜", "Dark": "黑暗", "Plasma": "等离子"}
+        orb_items = [
+            f"{orb_zh.get(o['id'], o['id'])}({o['evoke']}/{o['passive']})"
+            for o in raw.get("orbs", [])
+            if o.get("id") != "Empty"
+        ]
+        slots = raw.get("orb_slots", len(orb_items))
+        orb_text = "  ·  ".join(orb_items) if orb_items else "空"
+        layout.addWidget(label(f"充能球 ({len(orb_items)}/{slots})   {orb_text}", "blue", True))
     potions = [
         item for item in raw.get("potions", []) if item.get("id") != "Potion Slot"
     ]
@@ -435,6 +476,20 @@ def board(layout, raw, result):
                 ("Regenerate", "再生"),
                 ("Mode Shift", "模式转换"),
                 ("Sharp Hide", "尖刺外壳"),
+                ("Poison", "中毒"),
+                ("CorpseExplosionPower", "尸爆"),
+                ("Choked", "勒脖"),
+                ("Lockon", "锁定"),
+                ("BlockReturnPower", "以手拒之"),
+                ("PathToVictoryPower", "印记"),
+                ("Flight", "飞行"),
+                ("Malleable", "柔韧"),
+                ("Plated Armor", "多层护甲"),
+                ("Intangible", "无实体"),
+                ("Slow", "迟缓"),
+                ("Time Warp", "时间扭曲"),
+                ("Curiosity", "好奇"),
+                ("Thorns", "荆棘"),
             )
             if key in powers
         ]

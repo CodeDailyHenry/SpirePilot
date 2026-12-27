@@ -28,7 +28,20 @@ Java 在 BaseMod 的 PostUpdate 回调中读取可见战斗对象和选择界面
 | `state.cards_played` | 本回合已打出的牌数（`GameActionManager.cardsPlayedThisTurn.size()`），供凡庸（`Normality`）校验 3 张上限。缺失且手牌含凡庸时暂停提示更新采集器 |
 | `state.potions` | 战斗药水栏（v0.2.3 新增，仅含非空药水槽位）。每项包含 `slot`（0 基槽位）、`id`、`name`、`potency`（由游戏 `getPotency()` 直接给出，含神圣树皮翻倍）、`usable` 与 `target_required`。缺失时按空列表处理 |
 | `player.combust_cost` | 自燃说明中的总生命代价。旧版可按每次自燃造成 5 或 7 伤害反推，无法唯一确定时暂停 |
-| `enemies[].attack_base` | 当前可见攻击意图的每段基础值加力量，未计入虚弱和玩家易伤。仅在攻击意图下发送，先与面板值交叉校验，用于缴械等改变伤害的效果 |
+| `enemies[].attack_base` | 当前可见攻击意图的每段基础值加力量，未计入虚弱、玩家易伤和观者愤怒。仅在攻击意图下发送，先与面板值交叉校验，用于缴械和切换愤怒等改变伤害的效果 |
+
+### 采集器 v0.4.2 ～ v0.5.0 的多角色可选战斗字段
+
+所有字段均为玩家在游戏界面直接可见的计数或状态，向后兼容旧版铁甲战士快照：
+
+| 字段 | 适用角色 | 含义 |
+|---|---|---|
+| `state.attacks_played` | 静默猎手 | 本回合已打出的攻击牌数量（供终结技计算段数） |
+| `state.discarded_this_turn` | 静默猎手 | 本回合已弃置的手牌数量（`GameActionManager.totalDiscardedThisTurn`，供隐秘打击、悬浮风筝判定） |
+| `state.orb_slots`、`state.orbs` | 故障机器人 | 当前充能球栏位上限（`player.maxOrbs`）及从右到左非空充能球数组（`[{id, evoke, passive}]`） |
+| `state.frost_channeled`、`state.lightning_channeled` | 故障机器人 | 本场战斗已生成的冰霜球/闪电球总数（供暴雪、雷霆打击计算，与卡牌提示数值一致） |
+| `state.stance`、`state.mantra_gained`、`state.last_card_type` | 观者 | 当前姿态（`Neutral`/`Calm`/`Wrath`/`Divinity`）、本场累计获得真言层数（供光辉计算）、上一张打出的卡牌类型（供追击/粉碎关节/腰带抽打/圣洁判定） |
+| `hand[].base_magic` | 观者 | 灭除之刃（`Expunger`）当前 X 段数 |
 
 手牌 `base_damage` 对暴走包含当前累计成长。腐化下技能费用的游戏标记 `-9` 视为 0 费。旋风斩的 `-1` 表示 X 费。
 
@@ -63,7 +76,7 @@ SQLite 的 `frames` 表按 `session + version` 去重。每行保存发送时间
 | 新字段 | 含义 |
 |---|---|
 | `strategy.mode` | `auto`、`prefer`、`lock` |
-| `strategy.focus` | 智能模式为 `null`，另两种模式为 `strength`、`exhaust` 或 `block`。转向建议不修改玩家偏好 |
+| `strategy.focus` | 智能模式为 `null`，另两种模式支持对应角色的流派键：铁甲 `strength`/`exhaust`/`block`，猎手 `poison`/`shiv`/`discard`，机器人 `frost`/`lightning`/`claw`，观者 `stance`/`mantra`/`retain`。转向建议不修改玩家偏好 |
 | `build` | 当时根据可见牌组、遗物和设置给出的方向、组件和短板说明 |
 | `partial` | 有可用选项未评估。若仍有首选，结论仅适用于已知项 |
 | `tied` | 并列首选的零基索引列表。无并列时为空。并列时 `pick` 指向其中一项，供界面展示 |

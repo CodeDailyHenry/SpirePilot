@@ -1316,6 +1316,12 @@ class Resolution:
                 if not self.enemies[i].hp:
                     self.setup += 160
                     self.trace.append("勤学精进斩杀，永久升级牌组 1 张牌")
+        if "ritual_dagger" in rule and targets:
+            for i in targets:
+                if not self.enemies[i].hp:
+                    grow = rule["ritual_dagger"][level]
+                    self.setup += 45 + grow * 20
+                    self.trace.append(f"仪式匕首斩杀，本局永久伤害 +{grow}")
         if card.id == "Unload":
             non_attacks = [c for c in self.hand if c.kind != "attack"]
             if non_attacks:
@@ -1497,6 +1503,23 @@ class Resolution:
                 self.trace.append("抽牌堆张数不足，汇集获得 0 能量")
         if "buff" in rule:
             self.activate(card)
+        if "intangible_only" in rule:
+            amt = rule["intangible_only"][level]
+            self.buffs["IntangiblePlayer"] = self.buffs.get("IntangiblePlayer", 0) + amt
+            self.trace.append(f"无实体 +{amt}")
+        if "heal" in rule:
+            self.heal_hp(rule["heal"][level])
+        if rule.get("madness"):
+            costly = [i for i, c in enumerate(self.hand) if c.cost > 0]
+            if len(costly) == 1:
+                idx = costly[0]
+                self.hand[idx] = replace(self.hand[idx], cost=0)
+                self.trace.append(f"疯狂将{self.hand[idx].name}本战费用变为 0")
+            elif len(costly) > 1 and not self.suppress_info:
+                self.wait("疯狂随机将一张手牌费用变为 0")
+                self.info_bonus += 52
+            else:
+                self.trace.append("没有高费手牌可被疯狂减费")
         if "setup" in rule:
             self.setup += rule["setup"][level]
             self.trace.append(f"{card.name}获得长线收益")

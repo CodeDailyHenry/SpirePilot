@@ -362,3 +362,22 @@ def test_combat_potion_recommendation_displays_and_keeps_no_potion_alternative(
     assert "消耗药水" in text
     assert "不喝药水" in text
     assert "未参与评估药水" in text and "瓶中精灵" in text
+
+
+def test_multicharacter_examples_and_dynamic_focus_dropdown(window):
+    window.modes[1].click()
+    for fname, expected_hero, expected_focuses in (
+        ("silent_poison.json", "静默猎手", ["中毒", "小刀", "弃牌"]),
+        ("defect_orbs.json", "故障机器人", ["冰霜集中", "雷电能力", "零费爪击"]),
+        ("watcher_stance.json", "观者", ["姿态切换", "神格真言", "保留预见"]),
+    ):
+        window.picker.setCurrentIndex(window.picker.findData(fname))
+        wait_for(window, expected_hero)
+        items = [window.focus.itemText(i) for i in range(window.focus.count())]
+        assert items == expected_focuses
+    # Defect example renders Orbs strip cleanly.
+    window.picker.setCurrentIndex(window.picker.findData("defect_orbs.json"))
+    wait_for(window, "充能球")
+    # Watcher example renders Stance badge cleanly.
+    window.picker.setCurrentIndex(window.picker.findData("watcher_stance.json"))
+    wait_for(window, "平静")

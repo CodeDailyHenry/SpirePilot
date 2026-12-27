@@ -324,5 +324,10 @@
   "WindmillStrike":     {"name":"旋转打击", "color":"purple", "target":"one", "damage":[7,10], "dynamic_damage":true, "strike":true, "retain":true},
   "Wish":               {"name":"许愿", "color":"purple", "wish":[3,4], "exhaust":true},
   "Worship":            {"name":"敬拜", "color":"purple", "mantra":[5,5]},
-  "WreathOfFlame":      {"name":"火焰纹", "color":"purple", "buff_id":"Vigor", "buff":[5,8]}
+  "WreathOfFlame":      {"name":"火焰纹", "color":"purple", "buff_id":"Vigor", "buff":[5,8]},
+  "Bite":               {"name":"吸血", "color":"colorless", "target":"one", "damage":[7,8], "heal":[2,3]},
+  "Ghostly":            {"name":"灵体", "color":"colorless", "intangible_only":[1,1], "ethereal_base":true, "exhaust":true},
+  "RitualDagger":       {"name":"仪式匕首", "color":"colorless", "target":"one", "damage":[15,15], "dynamic_damage":true, "ritual_dagger":[3,5], "exhaust":true},
+  "J.A.X.":             {"name":"J.A.X.", "color":"colorless", "loss":3, "strength":[2,3]},
+  "Madness":            {"name":"疯狂", "color":"colorless", "madness":true, "exhaust":true, "cheaper":true}
 }

@@ -1,8 +1,8 @@
 # SpirePilot
 
-Windows 上的《杀戮尖塔》一代中文决策助手，覆盖铁甲战士**第 1 ～ 3 章**完整流程（鲸鱼奖励、地图选路、单回合战斗、战后奖励、选牌、首领遗物、宝箱、篝火、商店与三章事件）。默认以**只读高亮提示**运行，所有计算和回放留在本机；并支持本机显式触发的演练（`F7`）、游戏内 HUD 显隐（`F8`）、单步执行（`F9`）、单场战斗自动运行（`F10`）与整章自动流程（`F11`）。示例与历史回放**永远没有执行权**，始终只读玩家可见信息。
+Windows 上的《杀戮尖塔》一代中文决策助手，覆盖**全部四位原版角色**（铁甲战士、静默猎手、故障机器人、观者）的**第 1 ～ 3 章**完整流程（鲸鱼奖励、地图选路、单回合战斗、战后奖励、选牌、首领遗物、宝箱、篝火、商店与三章事件）。默认以**只读高亮提示**运行，所有计算和回放留在本机；并支持本机显式触发的演练（`F7`）、游戏内 HUD 显隐（`F8`）、单步执行（`F9`）、单场战斗自动运行（`F10`）与整章自动流程（`F11`）。示例与历史回放**永远没有执行权**，始终只读玩家可见信息。
 
-**桌面助手 v0.9.0 搭配 Mod v0.4.0。** 铁甲战士 75/75 原版红牌均有选牌和单回合战斗规则，已通过本机 `desktop-1.0.jar` 常量核对覆盖第 1～3 章全部 **62 种实战敌人**、**149 个遗物**、**25 种战斗药水**、**5 种状态 / 12 种诅咒**及 **48 个原版事件**，支持原生游戏内 HUD 高亮与 TCP v2 双向决策服务（`--serve`）。PR 1 ～ PR 7 已全部完成离线、JAR 常量与打包端到端测试，待游戏内整体实机验收。见[实机记录](docs/playtest.md)、[规则覆盖](docs/coverage.md)、[通信协议](docs/protocol.md)和[开发交接](AGENTS.md)。
+**桌面助手 v1.0.0 搭配 Mod v0.5.0。** 全四角色 **300/300 原版职业牌**（红 75 + 绿 75 + 蓝 75 + 紫 75）+ **9/9 临时衍生牌** + **5 种事件无色牌**均有选牌和单回合战斗规则，已通过本机 `desktop-1.0.jar` 常量核对覆盖第 1～3 章全部 **62 种实战敌人**、**178 个遗物**、**34 种战斗药水**、**5 种状态 / 12 种诅咒**及 **48 个原版事件**，支持原生游戏内 HUD 高亮、TCP v2 双向决策服务（`--serve`）与 Mod 本地诊断日志（`%LOCALAPPDATA%\SpirePilot\mod.log`）。所有阶段均已完成离线、JAR 常量与 Windows 打包端到端验证，待游戏内整体实机验收。见[实机记录](docs/playtest.md)、[规则覆盖](docs/coverage.md)、[通信协议](docs/protocol.md)和[开发交接](AGENTS.md)。
 
 ## 试用战斗建议
 
@@ -19,7 +19,11 @@ Windows 上的《杀戮尖塔》一代中文决策助手，覆盖铁甲战士**�
 | 燃烧和观察弱点已经提供力量，飞剑回旋镖每段都受益。火焰屏障与坚毅可以防守，还缺少稳定叠甲的配合。 | 选燃烧契约补过牌和主动消耗。助手仍会解释飞剑回旋镖的收益，以及它为何偏离目标。 |
 | ![智能构筑推荐飞剑回旋镖](docs/build-auto.png) | ![锁定烧牌推荐燃烧契约](docs/build-lock.png) |
 
-实时辅助在收到本局首份稳定快照后启用「本局策略」，鲸鱼开局时就能选。三个方向为力量、烧牌和盾战。
+实时辅助在收到本局首份稳定快照后启用「本局策略」，鲸鱼开局时就能选，并根据当前角色动态显示 3 个构筑方向：
+- **铁甲战士**：`strength` 力量、`exhaust` 烧牌、`block` 盾战
+- **静默猎手**：`poison` 中毒、`shiv` 小刀、`discard` 弃牌
+- **故障机器人**：`frost` 冰霜集中、`lightning` 雷电能力、`claw` 零费爪击
+- **观者**：`stance` 姿态切换、`mantra` 神格真言、`retain` 保留预见
 
 - **智能构筑**根据牌组及部分遗物判断方向，证据不足时优先补短板。
 - **偏好流派**优先考虑指定方向。已有配合明显更好时解释转向理由，保留原偏好。
@@ -29,7 +33,7 @@ Windows 上的《杀戮尖塔》一代中文决策助手，覆盖铁甲战士**�
 
 ## 其他示例
 
-在本地项目中双击 [start.cmd](start.cmd)，打开「示例局面」。已打包的版本也可以直接运行 `dist\v0.9.0\SpirePilot\SpirePilot.exe`（或 `SpirePilot.exe --serve` 无界面后台模式），请保留旁边的 `_internal` 目录。全新克隆只带源码，启动脚本会用 Python 3.11 创建虚拟环境并安装 Qt。
+在本地项目中双击 [start.cmd](start.cmd)，打开「示例局面」。已打包的版本也可以直接运行 `dist\v1.0.0\SpirePilot\SpirePilot.exe`（或 `SpirePilot.exe --serve` 无界面后台模式），请保留旁边的 `_internal` 目录。全新克隆只带源码，启动脚本会用 Python 3.11 创建虚拟环境并安装 Qt。
 
 使用采集器 v0.2.0 或更早版本时，请先退出游戏和 ModTheSpire，再运行 [install-mod.cmd](install-mod.cmd)。v0.2.0 会漏掉带「返回」按钮的正式选路地图，v0.1.x 只能发送战斗数据。
 
@@ -82,13 +86,16 @@ Windows 上的《杀戮尖塔》一代中文决策助手，覆盖铁甲战士**�
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\uppercut_v64.json
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\act2_byrd.json
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\act3_time_eater.json --goal heart
+.\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\silent_poison.json
+.\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\defect_orbs.json
+.\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\watcher_stance.json
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\build_mix.json --lock exhaust
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\card_reward_v69.json --prefer strength
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --list
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --replay 1
 ```
 
-`--analyze` 和 `--replay` 默认使用智能构筑，也可用 `--prefer` 或 `--lock` 指定 `strength`、`exhaust` 或 `block`。命令行重算不会修改当时的建议。
+`--analyze` 和 `--replay` 默认使用智能构筑，也可用 `--prefer` 或 `--lock` 指定四角色对应的 12 种流派之一。命令行重算不会修改当时的建议。
 
 ## 从源码构建
 
