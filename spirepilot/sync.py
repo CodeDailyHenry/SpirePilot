@@ -129,12 +129,66 @@ class History:
         self.db.execute("""CREATE TABLE IF NOT EXISTS frames(
             id INTEGER PRIMARY KEY, session TEXT, version INTEGER, sent_ms INTEGER,
             snapshot TEXT NOT NULL, advice TEXT, engine TEXT, UNIQUE(session, version))""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS actions(
+            id INTEGER PRIMARY KEY, recorded_ms INTEGER, session TEXT, run TEXT,
+            version INTEGER, decision_id TEXT, strategy_rev INTEGER, engine TEXT,
+            action_id TEXT, actor TEXT, status TEXT, next_version INTEGER,
+            reason TEXT, payload TEXT)""")
 
     def __enter__(self):
         return self
 
     def __exit__(self, *args):
         self.db.close()
+
+    def log_action(
+        self,
+        *,
+        recorded_ms: int,
+        session: str,
+        run: str = "",
+        version: int = 0,
+        decision_id: str = "",
+        strategy_rev: int = 0,
+        engine: str = "rules",
+        action_id: str = "",
+        actor: str = "unknown",
+        status: str = "observed",
+        next_version: int | None = None,
+        reason: str = "",
+        payload: dict | None = None,
+    ):
+        with self.db:
+            self.db.execute(
+                """INSERT INTO actions
+                (recorded_ms, session, run, version, decision_id, strategy_rev, engine,
+                 action_id, actor, status, next_version, reason, payload)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    recorded_ms,
+                    session,
+                    run,
+                    version,
+                    decision_id,
+                    strategy_rev,
+                    engine,
+                    action_id,
+                    actor,
+                    status,
+                    next_version,
+                    reason,
+                    json.dumps(payload, ensure_ascii=False) if payload else None,
+                ),
+            )
+
+    def recent_actions(self, limit=200):
+        rows = self.db.execute(
+            """SELECT id, recorded_ms, session, run, version, decision_id, strategy_rev,
+                      engine, action_id, actor, status, next_version, reason
+               FROM actions ORDER BY id DESC LIMIT ?""",
+            (limit,),
+        )
+        return list(rows)
 
     def save(self, frame: Frame):
         if frame.phase != "ready":

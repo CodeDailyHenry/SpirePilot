@@ -24,8 +24,9 @@ from PySide6.QtWidgets import (
 from . import __version__, views
 from .builds import FOCUSES, MODES, Strategy
 from .combat import search
+from .decision import evaluate
 from .model import Unsupported, parse_state
-from .planning import decide, historical
+from .planning import historical
 from .presentation import summary
 from .sync import ADDRESS, Feed
 from .views import box, label, row
@@ -62,6 +63,7 @@ class Window(QWidget):
         self.error = ""
         self.mode = 0
         self.live_run = None
+        self.strategy_rev = 0
         # Separate controls for live play, sandbox examples and replay experiments.
         self.strategies = [Strategy(), Strategy(), Strategy()]
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -194,6 +196,7 @@ class Window(QWidget):
         mode = self.policy.currentData()
         focus = None if mode == "auto" else self.focus.currentData() or "strength"
         self.strategies[self.mode] = Strategy(mode, focus)
+        self.strategy_rev += 1
         self.show_strategy()
         self.refresh()
 
@@ -201,7 +204,7 @@ class Window(QWidget):
         self.busy_notice.stop()
         self.calculating.stop()
         if self.job:
-            stop, future, _, _ = self.job
+            stop, future, _, _, _ = self.job
             stop.set()
             future.cancel()
             self.job = None
@@ -258,11 +261,16 @@ class Window(QWidget):
             self.render(message=f"无法读取局面 · {error}")
             return
         if isinstance(raw, dict) and raw.get("scene", "combat") != "combat":
-            try:
-                advice = decide(raw, self.strategies[self.mode])
-            except Unsupported as error:
-                self.render(message=f"暂停推荐 · {error}")
+            decision = evaluate(
+                raw,
+                self.strategies[self.mode],
+                decision_id=f"ui-{frame.version}" if frame else "ui-offline",
+                strategy_rev=self.strategy_rev,
+            )
+            if decision.status == "unsupported" or decision.raw_advice is None:
+                self.render(message=f"暂停推荐 · {decision.error or decision.reason}")
                 return
+            advice = decision.raw_advice
             if frame:
                 self.record(frame, advice)
             self.scroll.setWidget(views.ChoicePane(raw, advice, recorded))
@@ -270,7 +278,7 @@ class Window(QWidget):
             self.info.setText(self.error or "按当前资源比较 · 仅供参考")
             return
         try:
-            state = parse_state(raw)
+            parse_state(raw)
         except Unsupported as error:
             self.render(raw, message=f"暂停推荐 · {error}")
             return
@@ -280,8 +288,17 @@ class Window(QWidget):
         else:
             self.render(raw)
         stop = Event()
-        future = self.pool.submit(search, state, cancelled=stop.is_set)
-        self.job = stop, future, frame, raw
+        rev = self.strategy_rev
+        future = self.pool.submit(
+            evaluate,
+            raw,
+            self.strategies[self.mode],
+            decision_id=f"ui-{frame.version}" if frame else "ui-offline",
+            strategy_rev=rev,
+            cancelled=stop.is_set,
+            combat_search=search,
+        )
+        self.job = stop, future, frame, raw, rev
         # Quick searches should paint just the final view, not a flash of loading UI.
         if frame:
             self.calculating.start(85)
@@ -324,16 +341,22 @@ class Window(QWidget):
             self.refresh()
         if not self.job or not self.job[1].done():
             return
-        _, future, source, raw = self.job
+        _, future, source, raw, rev = self.job
         self.job = None
         self.calculating.stop()
+        if rev != self.strategy_rev:
+            return
         if source and not self.feed.accepts(source):
             return
         try:
-            result = future.result()
+            decision = future.result()
         except Exception as error:
             self.render(raw, message=f"计算已暂停 · {error}")
             return
+        if decision.status == "unsupported" or decision.raw_combat is None:
+            self.render(raw, message=f"暂停推荐 · {decision.error or decision.reason}")
+            return
+        result = decision.raw_combat
         if source:
             self.record(source, result)
         self.render(raw, result=result)

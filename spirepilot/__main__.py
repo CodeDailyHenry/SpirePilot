@@ -6,9 +6,9 @@ from datetime import datetime
 from pathlib import Path
 
 from .builds import FOCUSES, Strategy
-from .combat import search
-from .model import parse_state
-from .planning import TITLES, decide, historical
+from .decision import evaluate
+from .model import Unsupported
+from .planning import TITLES, historical
 from .presentation import line, outcome, reason, summary
 from .sync import ADDRESS, History
 
@@ -18,8 +18,11 @@ DEFAULT_DB = (
 
 
 def analyze(raw, strategy=Strategy()):
-    if isinstance(raw, dict) and raw.get("scene", "combat") != "combat":
-        advice = decide(raw, strategy)
+    decision = evaluate(raw, strategy)
+    if decision.status == "unsupported":
+        raise Unsupported(decision.error or decision.reason)
+    if decision.raw_advice is not None:
+        advice = decision.raw_advice
         print(TITLES[advice.scene], advice.note)
         print(strategy.label, advice.build)
         for i, item in enumerate(advice.options):
@@ -32,7 +35,7 @@ def analyze(raw, strategy=Strategy()):
             if item.path:
                 print(" → ".join(item.path))
         return
-    result = search(parse_state(raw))
+    result = decision.raw_combat
     for i, candidate in enumerate(result.candidates, 1):
         title = (
             "直接结束的基准"

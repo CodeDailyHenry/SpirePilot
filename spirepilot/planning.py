@@ -407,15 +407,19 @@ def _decide(data, strategy):
     ranked = []
     partial = False
     if scene == "map":
-        for value, label, reason, path, columns in routes(data, ratio, gold, relics):
+        for value, label, reason, path, columns in routes(
+            data, ratio, gold, relics, plan
+        ):
             ranked.append((value, len(options)))
             options.append(Option(label, reason, True, path, columns))
         if ratio < 0.5:
             note = "生命不足一半，优先避开精英。"
             if "Coffee Dripper" in relics:
                 note += "咖啡滤杯会阻止休息。"
+        elif "attack" in plan.gaps or "defense" in plan.gaps:
+            note = "当前牌组仍有攻防短板，直面精英前宜先补强或留药水。"
         else:
-            note = "生命尚可，适当争取精英战和锻造机会。"
+            note = "生命与牌组基础尚可，适当争取精英战和锻造机会。"
         if gold >= 100:
             note += "金币充足，途经商店更有利。"
         note += "问号内容未知。"
