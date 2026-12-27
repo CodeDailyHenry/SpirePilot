@@ -25,6 +25,9 @@ QFrame#line { background: #2b3643; }
 QFrame#tabs { background: #0c1118; border-radius: 8px; }
 QFrame#card { background: #202b39; border: 1px solid #2d3c50; border-radius: 7px; }
 QFrame#chosen { background: #1c3936; border: 1px solid #51b99b; border-radius: 7px; }
+QFrame#chosen:disabled { background: #202b39; border-color: #2d3c50; }
+QLabel#mint:disabled, QLabel#white:disabled, QLabel#number:disabled, QLabel#coral:disabled,
+QLabel#blue:disabled, QLabel#amber:disabled { color: #95a4b6; }
 QPushButton { background: #202936; color: #bfcbda; padding: 6px 12px; border-radius: 6px; }
 QPushButton:hover { background: #303e50; color: #f2f7fd; }
 QPushButton:checked { color: #7ce6c7; background: #193c36; }

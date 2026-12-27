@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import views
+from . import __version__, views
 from .combat import search
 from .model import Unsupported, parse_state
 from .presentation import summary
@@ -42,6 +42,12 @@ class Window(QWidget):
         self.feed = Feed()
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="decision")
         self.job = None
+        self.busy_notice = QTimer(self)
+        self.busy_notice.setSingleShot(True)
+        self.busy_notice.timeout.connect(self.show_busy_status)
+        self.calculating = QTimer(self)
+        self.calculating.setSingleShot(True)
+        self.calculating.timeout.connect(self.show_pending_board)
         self.error = ""
         self.mode = 0
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -54,7 +60,7 @@ class Window(QWidget):
             self.feed.message = f"无法监听端口 {address[1]}，请检查助手是否已运行"
 
         self.setObjectName("window")
-        self.setWindowTitle("SpirePilot  ·  战斗助手")
+        self.setWindowTitle(f"SpirePilot  ·  战斗助手  {__version__}")
         self.setWindowIcon(QIcon(views.emblem(48)))
         self.setStyleSheet(
             Path(__file__).with_name("style.qss").read_text(encoding="utf-8")
@@ -118,6 +124,9 @@ class Window(QWidget):
         self.show()
 
     def select(self, index):
+        if self.mode != index and index == 0:
+            self.scroll.setWidget(QWidget())
+            self.scroll.verticalScrollBar().setValue(0)
         self.mode = index
         self.picker.blockSignals(True)
         self.picker.clear()
@@ -133,21 +142,46 @@ class Window(QWidget):
         self.refresh()
 
     def cancel(self):
+        self.busy_notice.stop()
+        self.calculating.stop()
         if self.job:
             stop, future, _, _ = self.job
             stop.set()
             future.cancel()
             self.job = None
 
+    def show_busy_status(self):
+        frame = self.feed.current
+        if self.mode == 0 and frame and frame.phase == "busy":
+            self.status.setText(f"●  结算中   v{frame.version}")
+
+    def show_pending_board(self):
+        if self.job and not self.job[1].done():
+            self.render(self.job[3])
+
+    def pause_board(self):
+        pane = self.scroll.widget()
+        if isinstance(pane, views.BattlePane):
+            pane.pause()
+            self.info.setText(self.error or "上次局面 · 推荐已暂停")
+            return True
+        return False
+
     def refresh(self):
         self.cancel()
-        self.scroll.verticalScrollBar().setValue(0)
         frame = self.feed.current if self.mode == 0 else None
         try:
             if self.mode == 0:
                 self.status.setText(
                     "●  等待连接" if not frame else f"●  已连接   v{frame.version}"
                 )
+                if frame and frame.phase == "busy":
+                    # Invalidate immediately. Only the visual notice is delayed.
+                    if not self.pause_board():
+                        self.scroll.setWidget(label("正在同步战斗局面", "muted"))
+                        self.info.setText(self.error or "仅提供建议，由你操作")
+                    self.busy_notice.start(450)
+                    return
                 if not self.feed.accepts(frame):
                     self.render(message=self.feed.message)
                     return
@@ -170,10 +204,16 @@ class Window(QWidget):
         except Unsupported as error:
             self.render(raw, message=f"暂停推荐 · {error}")
             return
-        self.render(raw, message="正在计算本回合方案…")
+        if frame:
+            self.pause_board()
+        else:
+            self.render(raw)
         stop = Event()
         future = self.pool.submit(search, state, cancelled=stop.is_set)
         self.job = stop, future, frame, raw
+        # Quick searches should paint just the final view, not a flash of loading UI.
+        if frame:
+            self.calculating.start(85)
 
     def tick(self):
         now = time.time_ns() // 1_000_000
@@ -204,6 +244,7 @@ class Window(QWidget):
             return
         _, future, source, raw = self.job
         self.job = None
+        self.calculating.stop()
         if source and not self.feed.accepts(source):
             return
         try:
@@ -219,37 +260,31 @@ class Window(QWidget):
         self.render(raw, result=result)
 
     def render(self, raw=None, result=None, message=""):
-        content = QWidget()
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(0, 0, 4, 0)
-        layout.setSpacing(9)
         self.info.setText(
             self.error or (summary(result) if result else "仅提供建议，由你操作")
         )
         if raw is None:
+            content = QWidget()
+            layout = QVBoxLayout(content)
+            layout.setContentsMargins(0, 0, 4, 0)
             views.waiting(
                 layout,
                 message,
                 self.modes[1].click,
                 self.mode != 0 or self.feed.current is not None,
             )
+            layout.addStretch()
         else:
             try:
-                views.stats(layout, raw)
-                if result:
-                    views.recommendation(layout, result)
-                else:
-                    box(layout, "warning").addWidget(label(message, "amber", True))
-                views.board(layout, raw, result)
-                if result:
-                    views.alternatives(layout, result)
+                content = views.BattlePane(raw, result, message)
             except (KeyError, AttributeError, TypeError, ValueError):
                 # Bad frames may not even contain enough fields for read-only display.
                 self.render(message=message or "局面数据异常")
-                content.deleteLater()
                 return
-        layout.addStretch()
+        bar = self.scroll.verticalScrollBar()
+        position = bar.value() if self.mode == 0 and raw is not None else 0
         self.scroll.setWidget(content)
+        bar.setValue(position)
 
     def closeEvent(self, event):
         self.timer.stop()

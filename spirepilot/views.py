@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from .model import ATTACKS
@@ -70,7 +71,9 @@ def waiting(layout, message, demo, connected):
     logo = label("")
     logo.setPixmap(emblem(62))
     panel.addWidget(logo, 0, Qt.AlignCenter)
-    panel.addWidget(label(message, "title", True), 0, Qt.AlignCenter)
+    title = label(message, "title", True)
+    title.setAlignment(Qt.AlignCenter)
+    panel.addWidget(title)
     if not connected:
         tip = label(
             "在 ModTheSpire 启用 BaseMod 和 SpirePilot。\n进入战斗后，助手会自动读取局面。",
@@ -84,6 +87,57 @@ def waiting(layout, message, demo, connected):
         show.clicked.connect(demo)
         panel.addWidget(show, 0, Qt.AlignCenter)
     panel.addSpacing(16)
+
+
+class BattlePane(QWidget):
+    """Keep the board in place during settlement, without actionable advice."""
+
+    def __init__(self, raw, result, message):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 4, 0)
+        layout.setSpacing(9)
+        stats(layout, raw)
+
+        self.decision = QFrame()
+        layout.addWidget(self.decision)
+        advice = QVBoxLayout(self.decision)
+        advice.setContentsMargins(0, 0, 0, 0)
+        if result:
+            recommendation(advice, result)
+        elif message:
+            box(advice, "warning").addWidget(label(message, "amber", True))
+        else:
+            advice.addWidget(label("正在计算…", "muted"))
+        board(layout, raw, result)
+        self.options = None
+        if result and len(result.candidates) > 1:
+            self.options = QWidget()
+            options = QVBoxLayout(self.options)
+            options.setContentsMargins(0, 0, 0, 0)
+            options.setSpacing(9)
+            alternatives(options, result)
+            policy = self.options.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            self.options.setSizePolicy(policy)
+            layout.addWidget(self.options)
+        layout.addStretch()
+
+    def pause(self):
+        if not self.isEnabled():
+            return
+        # Keep the exact rendered height, including wrapped text at high DPI.
+        # Replace only the plan, without flashing a new message over the board.
+        self.decision.setFixedHeight(self.decision.height())
+        slot = self.decision.layout()
+        slot.itemAt(0).widget().hide()
+        placeholder = box(slot, "panel", 0, 0)
+        dots = label("●   ●   ●", "small")
+        dots.setAlignment(Qt.AlignCenter)
+        placeholder.addWidget(dots)
+        if self.options:
+            self.options.hide()
+        self.setEnabled(False)
 
 
 def stats(layout, raw):

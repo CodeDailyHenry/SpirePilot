@@ -9,11 +9,13 @@ from pathlib import Path
 
 import pytest
 
+from spirepilot import __version__
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_packaged_desktop_receives_java_snapshots(tmp_path, probe_command):
-    exe = ROOT / "dist/SpirePilot/SpirePilot.exe"
+    exe = ROOT / f"dist/v{__version__}/SpirePilot/SpirePilot.exe"
     if not exe.is_file() or os.name != "nt":
         pytest.skip("Build the Windows desktop bundle first")
     db = tmp_path / "smoke.sqlite3"

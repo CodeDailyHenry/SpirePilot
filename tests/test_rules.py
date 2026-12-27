@@ -11,6 +11,7 @@ from spirepilot.model import Unsupported, parse_state
         ("Bash", 8, 10),
         ("Iron Wave", 5, 7),
         ("Twin Strike", 10, 14),
+        ("Pummel", 8, 10),
         ("Anger", 6, 8),
         ("Carnage", 20, 28),
         ("Bludgeon", 32, 42),
@@ -74,3 +75,43 @@ def test_duplicate_ids_distinct_costs(sample):
 def test_early_stop(sample):
     result = search(parse_state(sample), cancelled=lambda: True)
     assert not result.complete and result.nodes == 0
+
+
+def test_jaw_worm_turn_two_with_pummel(sample):
+    sample.update(floor=2, ascension=7, turn=2)
+    sample["player"].update(hp=81, max_hp=88, powers={})
+    sample["enemies"][0].update(hp=42, intent="ATTACK_DEFEND", damage=7)
+    sample["hand"] = [
+        dict(id=cid, upgrades=0, cost=cost, base_damage=damage)
+        for cid, cost, damage in [
+            ("Strike_R", 1, 6),
+            ("Pummel", 1, 2),
+            ("Strike_R", 1, 6),
+            ("Strike_R", 1, 6),
+            ("Bash", 2, 8),
+        ]
+    ]
+    plan = search(parse_state(sample)).best
+    assert [step.action for step in plan.steps] == [Action(5, 1), Action(2, 1)]
+    assert [step.damage for step in plan.steps] == [8, 12]
+    assert plan.steps[1].events == ("3 × 4 = 12 伤害", "消耗")
+    assert (plan.outcome.remaining, plan.outcome.loss) == (22, 7)
+
+
+def test_pummel_per_hit_modifiers_and_curl_up(targets):
+    targets["hand"] = [dict(id="Pummel", upgrades=1, cost=1)]
+    targets["player"]["powers"] = {"Strength": 1, "Weakened": 1}
+    targets["enemies"][0].update(hp=20, block=4, powers={"Vulnerable": 1, "Curl Up": 4})
+    step = apply(parse_state(targets), Action(1, 1))
+    enemy = step.state.enemies[0]
+    assert step.damage == 15
+    assert (enemy.hp, enemy.block, enemy.curl) == (9, 4, 0)
+    assert not step.state.hand
+
+
+def test_pummel_stops_at_kill_without_switching_targets(targets):
+    targets["hand"] = [dict(id="Pummel", upgrades=0, cost=1)]
+    step = apply(parse_state(targets), Action(1, 2))
+    assert step.damage == 6
+    assert [e.hp for e in step.state.enemies] == [12, 0]
+    assert "2 × 3 = 6 伤害" in step.played.events

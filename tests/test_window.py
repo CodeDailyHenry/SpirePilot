@@ -6,7 +6,7 @@ import time
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QFrame
 
 from spirepilot.sync import History
 from spirepilot.window import Window
@@ -80,6 +80,78 @@ def test_live_invalidation_and_offline_replay(window, sample):
     assert "84 伤害" not in content(window)
 
 
+def test_short_busy_keeps_board_and_scroll_without_prompt(window, sample, targets):
+    window.resize(480, 430)
+    send(window, 1, "ready", sample)
+    wait_for(window, "84 伤害")
+    pane = window.scroll.widget()
+    hand = next(q for q in pane.findChildren(QLabel) if "当前手牌" in q.text())
+    hand_y = hand.y()
+    bar = window.scroll.verticalScrollBar()
+    bar.setValue(65)
+    previous_y = bar.value()
+    assert previous_y > 0
+    send(window, 2, "busy")
+    window.tick()
+    QApplication.processEvents()
+    assert window.scroll.widget() is pane
+    assert bar.value() == previous_y
+    assert hand.y() == hand_y
+    text = content(window)
+    assert "大颚虫" in text and "上次局面" in text
+    for old in (
+        "84 伤害",
+        "下一步",
+        "备选方案",
+        "结算中",
+        "等待局面稳定",
+        "本回合击杀",
+    ):
+        assert old not in text
+    assert not any(tile.isEnabled() for tile in pane.findChildren(QFrame, "chosen"))
+    send(window, 3, "ready", targets)
+    wait_for(window, "2 号 绿虱子")
+    assert "上次局面" not in content(window)
+    assert "结算中" not in content(window)
+    assert len(window.history.recent()) == 2
+
+
+def test_long_busy_only_updates_header_then_clears_on_exit(window, sample):
+    send(window, 1, "ready", sample)
+    wait_for(window, "84 伤害")
+    pane = window.scroll.widget()
+    send(window, 2, "busy")
+    wait_for(window, "结算中")
+    assert "结算中" in window.status.text()
+    assert "等待局面稳定" not in content(window)
+    assert window.scroll.widget() is pane
+    send(window, 3, "idle")
+    wait_for(window, "等待进入战斗")
+    assert "大颚虫" not in content(window)
+    send(window, 4, "busy")
+    window.tick()
+    assert "大颚虫" not in content(window)
+    assert "等待局面稳定" not in content(window)
+
+
+def test_busy_does_not_keep_demo_or_outlive_timeout(window, sample):
+    window.modes[1].click()
+    wait_for(window, "84 伤害")
+    send(window, 1, "busy")
+    window.tick()
+    window.modes[0].click()
+    assert "大颚虫" not in content(window)
+    send(window, 2, "ready", sample)
+    wait_for(window, "84 伤害")
+    send(window, 3, "busy")
+    window.tick()
+    assert "上次局面" in content(window)
+    assert window.feed.expire(int(time.time() * 1000) + 2000)
+    window.refresh()
+    assert "心跳超时" in content(window)
+    assert "大颚虫" not in content(window)
+
+
 def test_late_search_cannot_replace_new_view(window, sample, targets, monkeypatch):
     from threading import Event
 
@@ -112,3 +184,33 @@ def test_malformed_snapshot_clears_results(window, sample):
     send(window, 2, "ready", {})
     wait_for(window, "暂停推荐")
     assert "84 伤害" not in content(window)
+
+
+def test_busy_cancels_slow_calculation_and_its_notice(window, sample, monkeypatch):
+    from threading import Event
+
+    from spirepilot.combat import search
+
+    release = Event()
+
+    def delayed(state, **kwargs):
+        release.wait(timeout=3)
+        return search(state)
+
+    monkeypatch.setattr("spirepilot.window.search", delayed)
+    send(window, 1, "ready", sample)
+    wait_for(window, "正在计算")
+    original_job = window.job
+    send(window, 2, "busy")
+    window.tick()
+    release.set()
+    original_job[1].result(timeout=1)
+    window.tick()
+    assert original_job[0].is_set()
+    assert "正在计算" not in content(window)
+    assert "84 伤害" not in content(window)
+    assert window.history.read(1)[1] is None
+    window.modes[1].click()
+    wait_for(window, "84 伤害")
+    assert not window.busy_notice.isActive()
+    assert "离线示例" in window.status.text()

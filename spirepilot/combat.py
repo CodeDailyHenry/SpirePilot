@@ -102,6 +102,7 @@ def apply(state: State, action: Action) -> Step:
     block, strength = state.block, state.strength
     trace = []
     damage = 0
+    hits_done = [0] * len(enemies)
     # Card effects are enqueued before reactions. Targets keep their original indices.
     queue = deque()
     if "strength" in rule or rule.get("double"):
@@ -111,7 +112,7 @@ def apply(state: State, action: Action) -> Step:
     if "target" in rule:
         for i, enemy in enumerate(enemies):
             if enemy.hp and (action.target == i + 1 or rule["target"] == "all"):
-                for _ in range(rule.get("hits", 1)):
+                for _ in range(rule.get("hits", (1, 1))[level]):
                     queue.append(("hit", i))
                 if "vulnerable" in rule:
                     queue.append(("vulnerable", i))
@@ -141,7 +142,14 @@ def apply(state: State, action: Action) -> Step:
             lost = max(0, hit - enemy.block)
             hp = max(0, enemy.hp - lost)
             enemies[i] = replace(enemy, hp=hp, block=max(0, enemy.block - hit))
-            trace.append(f"{hit} 伤害")
+            # Hits for one target are consecutive. Count only those resolved
+            # before death and keep the UI trace to one line per target.
+            hits_done[i] += 1
+            count = hits_done[i]
+            if count == 1:
+                trace.append(f"{hit} 伤害")
+            else:
+                trace[-1] = f"{hit} × {count} = {hit * count} 伤害"
             if not hp:
                 trace.append(f"{enemy.name} 已击杀")
             elif lost and enemy.curl:
@@ -156,6 +164,8 @@ def apply(state: State, action: Action) -> Step:
             enemies[i] = replace(enemy, vulnerable=enemy.vulnerable + amount)
             trace.append(f"易伤 +{amount}")
 
+    if rule.get("exhaust"):
+        trace.append("消耗")
     next_state = replace(
         state,
         energy=energy,
