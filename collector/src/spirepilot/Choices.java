@@ -8,6 +8,29 @@ import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.events.AbstractEvent;
 import com.megacrit.cardcrawl.events.GenericEventDialog;
 import com.megacrit.cardcrawl.events.RoomEventDialog;
+import com.megacrit.cardcrawl.events.beyond.Falling;
+import com.megacrit.cardcrawl.events.beyond.MindBloom;
+import com.megacrit.cardcrawl.events.beyond.MoaiHead;
+import com.megacrit.cardcrawl.events.beyond.MysteriousSphere;
+import com.megacrit.cardcrawl.events.beyond.SecretPortal;
+import com.megacrit.cardcrawl.events.beyond.SensoryStone;
+import com.megacrit.cardcrawl.events.beyond.TombRedMask;
+import com.megacrit.cardcrawl.events.beyond.WindingHalls;
+import com.megacrit.cardcrawl.events.city.Addict;
+import com.megacrit.cardcrawl.events.city.BackToBasics;
+import com.megacrit.cardcrawl.events.city.Beggar;
+import com.megacrit.cardcrawl.events.city.Colosseum;
+import com.megacrit.cardcrawl.events.city.CursedTome;
+import com.megacrit.cardcrawl.events.city.DrugDealer;
+import com.megacrit.cardcrawl.events.city.ForgottenAltar;
+import com.megacrit.cardcrawl.events.city.Ghosts;
+import com.megacrit.cardcrawl.events.city.KnowingSkull;
+import com.megacrit.cardcrawl.events.city.MaskedBandits;
+import com.megacrit.cardcrawl.events.city.Nest;
+import com.megacrit.cardcrawl.events.city.TheJoust;
+import com.megacrit.cardcrawl.events.city.TheLibrary;
+import com.megacrit.cardcrawl.events.city.TheMausoleum;
+import com.megacrit.cardcrawl.events.city.Vampires;
 import com.megacrit.cardcrawl.events.exordium.BigFish;
 import com.megacrit.cardcrawl.events.exordium.Cleric;
 import com.megacrit.cardcrawl.events.exordium.DeadAdventurer;
@@ -356,7 +379,7 @@ final class Choices {
             single.addProperty("event", event.getClass().getSimpleName());
             return single;
         }
-        String[] kinds = eventKinds(event, buttons.size());
+        String[] kinds = eventKinds(event, buttons);
         for (int i = 0; i < buttons.size(); i++) {
             LargeDialogOptionButton b = buttons.get(i);
             if (b.pressed) return null;
@@ -375,7 +398,9 @@ final class Choices {
         return result;
     }
 
-    private static String[] eventKinds(AbstractEvent event, int count) throws ReflectiveOperationException {
+    private static String[] eventKinds(AbstractEvent event, List<LargeDialogOptionButton> buttons)
+            throws ReflectiveOperationException {
+        int count = buttons.size();
         Class<?> cls = event.getClass();
         // Exordium events
         if (cls == BigFish.class && count == 3) {
@@ -478,6 +503,98 @@ final class Choices {
         if (cls == Designer.class && count == 4
                 && "MAIN".equals(String.valueOf(read(Designer.class, event, "curScreen")))) {
             return new String[]{"adjust", "clean", "full", "punch"};
+        }
+        // Act II (The City) events
+        if (cls == Addict.class && count == 3 && (int) read(Addict.class, event, "screenNum") == 0) {
+            return new String[]{"pay", "steal", "leave"};
+        }
+        if (cls == BackToBasics.class && count == 2
+                && "INTRO".equals(String.valueOf(read(BackToBasics.class, event, "screen")))) {
+            return new String[]{"elegance", "simplicity"};
+        }
+        if (cls == Beggar.class && count == 2
+                && "INTRO".equals(String.valueOf(read(Beggar.class, event, "screen")))) {
+            return new String[]{"pay", "leave"};
+        }
+        if (cls == Colosseum.class && count == 2) {
+            return new String[]{"cowardice", "victory"};
+        }
+        if (cls == CursedTome.class && count == 2) {
+            String scr = String.valueOf(read(CursedTome.class, event, "screen"));
+            if ("INTRO".equals(scr)) return new String[]{"read", "leave"};
+            if ("LAST_PAGE".equals(scr)) return new String[]{"take", "stop"};
+            return new String[]{"continue", "stop"};
+        }
+        if (cls == DrugDealer.class && count == 3 && (int) read(DrugDealer.class, event, "screenNum") == 0) {
+            return new String[]{"jax", "transform", "mutagen"};
+        }
+        if (cls == ForgottenAltar.class && count == 3
+                && (int) read(AbstractEvent.class, event, "screenNum") == 0) {
+            return new String[]{"idol", "sacrifice", "desecrate"};
+        }
+        if (cls == Ghosts.class && count == 2 && (int) read(Ghosts.class, event, "screenNum") == 0) {
+            return new String[]{"accept", "refuse"};
+        }
+        if (cls == KnowingSkull.class && count == 4) {
+            return new String[]{"potion", "gold", "card", "leave"};
+        }
+        if (cls == MaskedBandits.class && count == 2
+                && "INTRO".equals(String.valueOf(read(MaskedBandits.class, event, "screen")))) {
+            return new String[]{"pay", "fight"};
+        }
+        if (cls == Nest.class && count == 2 && (int) read(Nest.class, event, "screenNum") == 1) {
+            return new String[]{"steal", "dagger"};
+        }
+        if (cls == TheJoust.class && count == 2) {
+            return new String[]{"murderer", "owner"};
+        }
+        if (cls == TheLibrary.class && count == 2 && (int) read(TheLibrary.class, event, "screenNum") == 0) {
+            return new String[]{"read", "sleep"};
+        }
+        if (cls == TheMausoleum.class && count == 2
+                && "INTRO".equals(String.valueOf(read(TheMausoleum.class, event, "screen")))) {
+            return new String[]{"open", "leave"};
+        }
+        if (cls == Vampires.class && count == 2 && (int) read(Vampires.class, event, "screenNum") == 0) {
+            return new String[]{"accept", "refuse"};
+        }
+        // Act III (The Beyond) events
+        if (cls == Falling.class && count == 3
+                && "CHOICE".equals(String.valueOf(read(Falling.class, event, "screen")))) {
+            return new String[]{"skill", "power", "attack"};
+        }
+        if (cls == MindBloom.class && count == 3
+                && "INTRO".equals(String.valueOf(read(MindBloom.class, event, "screen")))) {
+            String third = clean(buttons.get(2).msg);
+            String k3 = (third.contains("999") || third.contains("富有")) ? "rich" : "heal";
+            return new String[]{"fight", "upgrade", k3};
+        }
+        if (cls == MoaiHead.class && count == 3 && (int) read(MoaiHead.class, event, "screenNum") == 0) {
+            return new String[]{"jump", "idol", "leave"};
+        }
+        if (cls == MysteriousSphere.class && count == 2
+                && "INTRO".equals(String.valueOf(read(MysteriousSphere.class, event, "screen")))) {
+            return new String[]{"open", "leave"};
+        }
+        if (cls == SecretPortal.class && count == 2
+                && "INTRO".equals(String.valueOf(read(SecretPortal.class, event, "screen")))) {
+            return new String[]{"enter", "leave"};
+        }
+        if (cls == SensoryStone.class && count == 3
+                && "INTRO_2".equals(String.valueOf(read(SensoryStone.class, event, "screen")))) {
+            return new String[]{"recall_1", "recall_2", "recall_3"};
+        }
+        if (cls == TombRedMask.class && count >= 2
+                && "INTRO".equals(String.valueOf(read(TombRedMask.class, event, "screen")))) {
+            if (count == 2) {
+                String first = clean(buttons.get(0).msg);
+                return new String[]{first.contains("面具") ? "mask" : "offer", "leave"};
+            }
+            if (count == 3) return new String[]{"mask", "offer", "leave"};
+        }
+        if (cls == WindingHalls.class && count == 3
+                && (int) read(WindingHalls.class, event, "screenNum") == 1) {
+            return new String[]{"madness", "focus", "retrace"};
         }
         return null;
     }

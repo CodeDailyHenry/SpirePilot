@@ -8,13 +8,18 @@
 2. [GitHub 项目](https://github.com/CodeDailyHenry/SpirePilot)的 `origin` 为 `git@github.com:CodeDailyHenry/SpirePilot.git`，主分支为 `main`。同步时用 `git remote -v` 和 `git branch -vv` 核对目标，执行 `git fetch origin` 后再判断本地与远端差异。仅落后时可快进更新，分叉时先核对双方提交，避免覆盖他人工作。
 3. 推送前检查 `git diff --cached`，只提交本次任务相关文件。游戏和 Mod 依赖 JAR、构建产物、私人回放数据库均留在本机。复现问题用脱敏的 [JSON 样例](examples/)。
 
-## 进度（2026-12-27）
+## 进度（2026-12-28）
 
-[桌面助手 v0.5.0](spirepilot/__init__.py) 搭配[采集器 v0.2.3](collector/ModTheSpire.json)，两个版本号有意不同。第二阶段（桌面 v0.2.0）用户已验收鲸鱼奖励、正式选路、基础战斗、战后候选采集和再选路。房间已完成且尚未点击节点时，带「返回」按钮的地图也可能允许选路。商店、篝火、事件等实机补测项见[联调清单](docs/playtest.md)，不阻塞构筑开发。
+[桌面助手 v0.9.0](spirepilot/__init__.py) 搭配[采集器 v0.4.0](collector/ModTheSpire.json)，两个版本号有意不同。已完成重构方案 PR 1 ～ PR 7 全部开发、本机 `desktop-1.0.jar` 常量/反射校验、Mod JAR 构建与 Windows 桌面打包端到端验证：
+- **PR 1 (`v0.6.0`)**：抽离纯决策入口 [decision.py](spirepilot/decision.py)，选路接入 `Plan.gaps`/药水/首领，SQLite 新增 `actions` 审计表。
+- **PR 2 (`v0.6.1` / Mod `v0.3.0`)**：新增回环 TCP v2 双向桥接（[server.py](spirepilot/server.py) + `--serve` + [BridgeClient](collector/src/spirepilot/BridgeClient.java)），桌面端强制单一实时数据源。
+- **PR 3 (`v0.6.2` / Mod `v0.3.1`)**：新增 [ActionCatalog](collector/src/spirepilot/ActionCatalog.java) 实例映射与 [HudRenderer](collector/src/spirepilot/HudRenderer.java) 原生游戏内目标高亮（`F8` 显隐）。
+- **PR 4 (`v0.7.0` / Mod `v0.3.2`)**：新增 [ActionExecutor](collector/src/spirepilot/ActionExecutor.java) 幂等单步执行器（`F9`）与 `F7` 演练模式。
+- **PR 5 (`v0.7.1` / Mod `v0.3.3`)**：新增 [AutoDriver](collector/src/spirepilot/AutoDriver.java) 单场战斗自动运行（`F10`，停在奖励页、药水、战斗选牌与手动优先交还）。
+- **PR 6 (`v0.8.0` / Mod `v0.3.4`)**：补齐第一章完整非战斗流程（奖励列表、首领遗物、宝箱、商店、篝火、祭坛事件、跨章继续与 `F11` 整章自动）。
+- **PR 7 (`v0.9.0` / Mod `v0.4.0`)**：新增声明式能力表 [capabilities.py](spirepilot/capabilities.py)，扩章至第 1～3 章全部 62 种实战敌人、149 个遗物、48 个原版事件及 `act3` / `heart` 目标切换。
 
-第三阶段已开发并完成离线及打包集成验证，尚待实机验收。详见[需求 003](docs/deckbuilding.md)。原版铁甲战士的 75 个卡牌 ID 均有独立选牌和战斗规则。卡牌覆盖按 ID 计，未穷举全部组合。不要把选牌分类直接加入战斗白名单。未知战斗机制仍暂停精确推荐。抽牌、随机目标和未完成的选择只推演至待结算点，不能标记已穷举。
-
-2026-12-27 实机观察暴露的问题已按[需求 004 实施计划](docs/roadmap.md)顺序完成全部三阶段实施与离线/集成验证（阶段 A `v0.4.0` → 阶段 B `v0.4.1` → 阶段 C `v0.5.0` + 采集器 `v0.2.3`），当前待退出游戏更新 Mod 至 `v0.2.3` 后进行实机验收，详见[第四轮复核清单](docs/playtest.md)。
+当前待退出游戏运行 `install-mod.cmd` 更新 Mod 至 `v0.4.0` 后进行整体验收，详见[第五轮复核清单](docs/playtest.md)。不要将自动测试通过标为用户已验收。
 
 ## 下一步 · 实机复核与回归
 
@@ -35,7 +40,8 @@
 
 | 要核对的内容 | 代码与约定 |
 |---|---|
-| 采集与通信 | [Collector](collector/src/spirepilot/Collector.java)、[Choices](collector/src/spirepilot/Choices.java)、[ActionCatalog](collector/src/spirepilot/ActionCatalog.java)、[HudRenderer](collector/src/spirepilot/HudRenderer.java) 与 [ActionExecutor](collector/src/spirepilot/ActionExecutor.java) 负责游戏内采集、动作绑定、HUD 绘制与受限执行。[Publisher](collector/src/spirepilot/Publisher.java) 保留 UDP 47321 只读兼容，[BridgeClient](collector/src/spirepilot/BridgeClient.java) 通过 TCP 47322 双向通信。字段与失效条件见[协议](docs/protocol.md) |
+| 采集与通信 | [Collector](collector/src/spirepilot/Collector.java)、[Choices](collector/src/spirepilot/Choices.java)、[ActionCatalog](collector/src/spirepilot/ActionCatalog.java)、[HudRenderer](collector/src/spirepilot/HudRenderer.java)、[ActionExecutor](collector/src/spirepilot/ActionExecutor.java) 与 [AutoDriver](collector/src/spirepilot/AutoDriver.java) 负责游戏内采集、动作绑定、HUD 绘制与受限执行（`F7`/`F8`/`F9`/`F10`/`F11`）。[Publisher](collector/src/spirepilot/Publisher.java) 保留 UDP 47321 只读兼容，[BridgeClient](collector/src/spirepilot/BridgeClient.java) + [server.py](spirepilot/server.py) 通过 TCP 47322 双向通信。字段与失效条件见[协议](docs/protocol.md) |
+| 决策与能力 | [decision.py](spirepilot/decision.py) 为纯决策统一入口，[capabilities.py](spirepilot/capabilities.py) 声明支持的角色、章节（1～3）、场景与目标（`act3`/`heart`） |
 | 构筑 | [ironclad.py](spirepilot/ironclad.py) 定义选牌效果与权重，[builds.py](spirepilot/builds.py) 的 `Plan` 按牌组与遗物计算短板、方向和保留目标。规则范围见[覆盖说明](docs/coverage.md) |
 | 非战斗建议 | [planning.py](spirepilot/planning.py) 处理可用性、并列、局部比较和历史建议展示。[routes.py](spirepilot/routes.py) 比较可达路线 |
 | 战斗 | [model.py](spirepilot/model.py) 校验快照，[cards.json](spirepilot/cards.json) 定义卡牌规则，[effects.py](spirepilot/effects.py) 处理单次出牌和回合末效果，[combat.py](spirepilot/combat.py) 搜索单回合出牌顺序 |

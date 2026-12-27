@@ -4,6 +4,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from .capabilities import check_combat
+
 CARDS = json.loads(Path(__file__).with_name("cards.json").read_text(encoding="utf-8"))
 # Passive modifiers already reflected in the snapshot, outside the turn, or modeled explicitly.
 RELICS = {
@@ -160,6 +162,7 @@ RELICS = {
     "White Beast Statue",
 }
 ENEMIES = {
+    # Act I (Exordium: 25)
     "Cultist",
     "JawWorm",
     "FuzzyLouseNormal",
@@ -185,14 +188,65 @@ ENEMIES = {
     "SlimeBoss",
     "TheGuardian",
     "Hexaghost",
+    # Act II (The City: 20, verified via desktop-1.0.jar)
+    "BanditBear",
+    "BanditLeader",
+    "BanditChild",
+    "BookOfStabbing",
+    "BronzeAutomaton",
+    "BronzeOrb",
+    "Byrd",
+    "Centurion",
+    "Champ",
+    "Chosen",
+    "GremlinLeader",
+    "Healer",
+    "Mugger",
+    "Shelled Parasite",
+    "SnakePlant",
+    "Snecko",
+    "SphericGuardian",
+    "SlaverBoss",
+    "TheCollector",
+    "TorchHead",
+    # Act III (The Beyond: 17, verified via desktop-1.0.jar)
+    "AwakenedOne",
+    "Darkling",
+    "Deca",
+    "Donu",
+    "Exploder",
+    "GiantHead",
+    "Maw",
+    "Nemesis",
+    "Orb Walker",
+    "Reptomancer",
+    "Repulsor",
+    "Dagger",
+    "Spiker",
+    "Serpent",
+    "TimeEater",
+    "Transient",
+    "WrithingMass",
 }
-# Vanilla Act I enemies whose legitimate non-attacking intent uses Intent.UNKNOWN.
+# Vanilla Acts I-III enemies whose legitimate non-attacking intent uses Intent.UNKNOWN.
 UNKNOWN_INTENT_ENEMIES = {
+    # Act I
     "AcidSlime_L",
     "SpikeSlime_L",
     "SlimeBoss",
     "Hexaghost",
     "GremlinWizard",
+    # Act II
+    "BanditLeader",
+    "BronzeAutomaton",
+    "Byrd",
+    "GremlinLeader",
+    "TheCollector",
+    # Act III
+    "AwakenedOne",
+    "Darkling",
+    "Exploder",
+    "Reptomancer",
 }
 ATTACKS = {"ATTACK", "ATTACK_BUFF", "ATTACK_DEBUFF", "ATTACK_DEFEND"}
 PASSIVE = {
@@ -221,6 +275,22 @@ PLAYER_EXTRA_POWERS = {
     "Blur",
     "Double Damage",
     "FreeAttackPower",
+    # Acts II-III player powers (verified via desktop-1.0.jar)
+    "Hex",
+    "Confusion",
+    "Constricted",
+    "Draw Reduction",
+    "NoBlockPower",
+    "IntangiblePlayer",
+    "EndTurnDeath",
+    "Energized",
+    "Phantasmal",
+    "Mayhem",
+    "Magnetism",
+    "Panache",
+    "Sadistic",
+    "TheBomb",
+    "Surrounded",
 }
 ENEMY_POWERS = {
     "Strength",
@@ -238,6 +308,26 @@ ENEMY_POWERS = {
     "Regenerate",
     "Mode Shift",
     "Sharp Hide",
+    # Acts II-III enemy powers (verified via desktop-1.0.jar)
+    "Flight",
+    "Malleable",
+    "Barricade",
+    "Plated Armor",
+    "Painful Stabs",
+    "Minion",
+    "Stasis",
+    "Slow",
+    "Time Warp",
+    "Curiosity",
+    "Unawakened",
+    "Life Link",
+    "Explosive",
+    "Fading",
+    "Shifting",
+    "Intangible",
+    "Compulsive",
+    "Thorns",
+    "Generic Strength Up Power",
 }
 
 
@@ -325,6 +415,20 @@ class Enemy:
     regenerate: int = 0
     mode_shift: int = 0
     sharp_hide: int = 0
+    flight: int = 0
+    malleable: int = 0
+    plated_armor: int = 0
+    slow: int = 0
+    time_warp: int = 0
+    curiosity: int = 0
+    unawakened: bool = False
+    life_link: bool = False
+    explosive: int = 0
+    shifting: bool = False
+    intangible: int = 0
+    compulsive: bool = False
+    thorns: int = 0
+    barricade: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -364,6 +468,7 @@ class State:
     info_bonus: int = 0
     setup: int = 0
     max_hp_gain: int = 0
+    time_warp_ended: bool = False
 
     def has_relic(self, rid: str) -> bool:
         return any(name == rid for name, _ in self.relics)
@@ -421,7 +526,22 @@ def _powers(obj, allowed):
         if key not in allowed:
             raise Unsupported(f"暂未支持状态 · {key}")
         low = -999 if key in {"Strength", "Dexterity", "DexLoss"} else 0
-        if key in {"Barricade", "Corruption", "No Draw", "Split", "Entangled"}:
+        if key in {
+            "Barricade",
+            "Corruption",
+            "No Draw",
+            "Split",
+            "Entangled",
+            "Confusion",
+            "Minion",
+            "Painful Stabs",
+            "Unawakened",
+            "Life Link",
+            "Shifting",
+            "Compulsive",
+            "Surrounded",
+            "EndTurnDeath",
+        }:
             low = -1
         _number(values, key, low)
     return values
@@ -485,13 +605,26 @@ def _enemy(obj, vulnerable, odd_mushroom=False):
         powers.get("Regenerate", 0),
         powers.get("Mode Shift", 0),
         powers.get("Sharp Hide", 0),
+        powers.get("Flight", 0),
+        powers.get("Malleable", 0),
+        powers.get("Plated Armor", 0),
+        max(0, powers.get("Slow", 0)),
+        max(0, powers.get("Time Warp", 0)),
+        powers.get("Curiosity", 0),
+        "Unawakened" in powers,
+        "Life Link" in powers,
+        powers.get("Explosive", 0),
+        "Shifting" in powers,
+        powers.get("Intangible", 0),
+        "Compulsive" in powers,
+        powers.get("Thorns", 0),
+        "Barricade" in powers,
     )
 
 
 def _parse(obj):
     _text(obj, "run")
-    if _text(obj, "character") != "IRONCLAD" or _number(obj, "act", 1) != 1:
-        raise Unsupported("当前仅支持铁甲战士第一章")
+    check_combat(_text(obj, "character"), _number(obj, "act", 1), Unsupported)
     _number(obj, "floor", 1)
     _number(obj, "turn", 1)
     _number(obj, "ascension", 0, 20)

@@ -52,6 +52,28 @@ public final class Probe {
             {"events.shrines.UpgradeShrine", "screen"},
             {"events.shrines.WeMeetAgain", "screen"},
             {"events.shrines.WomanInBlue", "screen"},
+            {"events.city.Addict", "screenNum"},
+            {"events.city.BackToBasics", "screen"},
+            {"events.city.Beggar", "screen"},
+            {"events.city.Colosseum", "screen"},
+            {"events.city.CursedTome", "screen"},
+            {"events.city.DrugDealer", "screenNum"},
+            {"events.city.Ghosts", "screenNum"},
+            {"events.city.KnowingSkull", "screen"},
+            {"events.city.MaskedBandits", "screen"},
+            {"events.city.Nest", "screenNum"},
+            {"events.city.TheJoust", "screen"},
+            {"events.city.TheLibrary", "screenNum"},
+            {"events.city.TheMausoleum", "screen"},
+            {"events.city.Vampires", "screenNum"},
+            {"events.beyond.Falling", "screen"},
+            {"events.beyond.MindBloom", "screen"},
+            {"events.beyond.MoaiHead", "screenNum"},
+            {"events.beyond.MysteriousSphere", "screen"},
+            {"events.beyond.SecretPortal", "screen"},
+            {"events.beyond.SensoryStone", "screen"},
+            {"events.beyond.TombRedMask", "screen"},
+            {"events.beyond.WindingHalls", "screenNum"},
             {"ui.buttons.EndTurnButton", "hb"},
             {"ui.buttons.ProceedButton", "hb", "isHidden"},
         };
@@ -100,6 +122,12 @@ public final class Probe {
         gameClass("screens.select.BossRelicSelectScreen").getDeclaredMethod(
                 "relicObtainLogic", gameClass("relics.AbstractRelic"));
         gameClass("screens.select.BossRelicSelectScreen").getDeclaredMethod("relicSkipLogic");
+        Class<?> settings = gameClass("core.Settings");
+        for (String key : new String[]{"hasRubyKey", "hasEmeraldKey", "hasSapphireKey"}) {
+            if (!Modifier.isPublic(settings.getField(key).getModifiers())) {
+                throw new AssertionError(key);
+            }
+        }
         for (String type : new String[]{"NeowRewardType", "NeowRewardDrawback"}) {
             for (Field field : gameClass("neow.NeowReward$" + type).getDeclaredFields()) {
                 if (field.isEnumConstant()) System.out.println(type + " " + field.getName());

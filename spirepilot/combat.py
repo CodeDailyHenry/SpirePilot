@@ -99,7 +99,7 @@ def legal(
     allow_potions: bool = True,
 ) -> Iterator[Action]:
     targets = [i for i, e in enumerate(state.enemies, 1) if e.hp]
-    if not targets or state.pending or state.hp <= 0:
+    if not targets or state.pending or state.hp <= 0 or state.time_warp_ended:
         return
     normality_locked = (
         any(c.id == "Normality" for c in state.hand) and (state.cards_played or 0) >= 3

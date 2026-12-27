@@ -129,6 +129,7 @@ class Resolution:
         self.potion_cost = state.potion_cost
         self.setup = state.setup
         self.max_hp_gain = state.max_hp_gain
+        self.time_warp_ended = state.time_warp_ended
         self.pending = list(state.pending)
         self.opaque = state.opaque
         self.info_draws = state.info_draws
@@ -188,6 +189,7 @@ class Resolution:
             info_bonus=self.info_bonus,
             setup=self.setup,
             max_hp_gain=self.max_hp_gain,
+            time_warp_ended=self.time_warp_ended,
         )
 
     def wait(self, why, *, opaque=False):
@@ -290,6 +292,8 @@ class Resolution:
         self.block -= absorbed
         unblocked = amount - absorbed
         if unblocked > 0:
+            if self.buffs.get("IntangiblePlayer", 0) > 0:
+                unblocked = min(unblocked, 1)
             if self.has_relic("Torii") and 2 <= unblocked <= 5:
                 unblocked = 1
             if self.has_relic("TungstenRod"):
@@ -368,6 +372,10 @@ class Resolution:
         e = self.enemies[i]
         if not e.hp:
             return 0
+        if normal and e.flight > 0:
+            amount = amount // 2
+        if e.intangible > 0 and amount > 1:
+            amount = 1
         unblocked = max(0, amount - e.block)
         if normal and 1 <= unblocked <= 4 and self.has_relic("Boot"):
             unblocked = 5
@@ -378,9 +386,35 @@ class Resolution:
         self.enemies[i] = updated
         if normal:
             self.damage += amount
+        # Flight counts down on every normal attack hit (even if blocked), grounding Byrd at 0.
+        if normal and new_hp > 0 and updated.flight > 0:
+            rem_flight = updated.flight - 1
+            if rem_flight <= 0:
+                updated = replace(
+                    updated,
+                    flight=0,
+                    incoming=0,
+                    hits=0,
+                    attack=0,
+                    ambiguous=False,
+                    intent="STUN",
+                )
+                self.enemies[i] = updated
+                self.trace.append(f"{updated.name} 失飞坠地，本回合眩晕")
+            else:
+                updated = replace(updated, flight=rem_flight)
+                self.enemies[i] = updated
+        # Enemy Thorns (Spiker) triggers on every normal attack hit.
+        if normal and e.thorns > 0 and self.hp > 0:
+            self.take_damage(e.thorns, f"{e.name} 荆棘")
         if lost <= 0:
             return 0
         if new_hp == 0:
+            if e.unawakened:
+                # Awakened One phase 1 transitions to phase 2 instead of ending combat.
+                self.setup += 300
+                self.trace.append(f"{e.name} 一阶段击败，即将觉醒进入二阶段")
+                return lost
             if self.has_relic("Gremlin Horn") and self.living():
                 self.trace.append("地精之角触发")
                 self.gain_energy(1)
@@ -403,7 +437,31 @@ class Resolution:
             self.trace.append(f"{updated.name} 狂怒，力量 +{updated.angry}")
             self.refresh_intent(i)
             updated = self.enemies[i]
-        # 3. Large Slime / Slime Boss splits when HP drops to <= 50% max HP.
+        # 3. Malleable (Snake Plant, Writhing Mass) gains escalating block on unblocked attack damage.
+        if normal and updated.malleable > 0:
+            gained = updated.malleable
+            updated = replace(
+                updated,
+                block=min(999, updated.block + gained),
+                malleable=gained + 1,
+            )
+            self.enemies[i] = updated
+            self.trace.append(f"{updated.name} 柔韧 +{gained} 格挡")
+        # 4. Plated Armor (Shelled Parasite, Deca) loses 1 stack per unblocked attack damage hit.
+        if normal and updated.plated_armor > 0:
+            updated = replace(updated, plated_armor=updated.plated_armor - 1)
+            self.enemies[i] = updated
+        # 5. Shifting (Transient) loses Strength equal to HP lost this turn.
+        if updated.shifting:
+            updated = replace(updated, attack=max(0, updated.attack - lost))
+            self.enemies[i] = updated
+            self.refresh_intent(i)
+            updated = self.enemies[i]
+            self.trace.append(f"{updated.name} 衰减，攻击力 -{lost}")
+        # 6. Compulsive / Reactive (Writhing Mass) randomly changes intent on attack hit.
+        if normal and updated.compulsive:
+            self.wait("扭曲团块受击后随机改变意图", opaque=True)
+        # 7. Large Slime / Slime Boss splits when HP drops to <= 50% max HP.
         if (
             updated.split
             and updated.max_hp > 0
@@ -420,7 +478,7 @@ class Resolution:
             )
             self.enemies[i] = updated
             self.trace.append(f"{updated.name} 生命降至半血以下，将触发分裂")
-        # 4. The Guardian Mode Shift counts down on HP loss.
+        # 8. The Guardian Mode Shift counts down on HP loss.
         if updated.mode_shift > 0:
             rem = updated.mode_shift - lost
             updated = replace(updated, mode_shift=max(0, rem))
@@ -632,6 +690,8 @@ class Resolution:
         for i in targets:
             e = self.enemies[i]
             hit = attack_damage(raw, self.state.weak, e.vulnerable, paper_frog, pen_nib)
+            if e.slow > 0:
+                hit = hit * (10 + e.slow) // 10
             lost = count = 0
             for _ in range(hits):
                 if not self.enemies[i].hp:
@@ -690,6 +750,35 @@ class Resolution:
                     self.enemies[i] = replace(e, attack=e.attack + e.anger)
                     self.trace.append(f"{e.name} 激怒，力量 +{e.anger}")
                     self.refresh_intent(i)
+        # Awakened One Curiosity triggers on Power cards.
+        if card.kind == "power":
+            for i in self.living():
+                e = self.enemies[i]
+                if e.curiosity:
+                    self.enemies[i] = replace(e, attack=e.attack + e.curiosity)
+                    self.trace.append(f"{e.name} 好奇，力量 +{e.curiosity}")
+                    self.refresh_intent(i)
+        # Hex (Chosen) shuffles a Dazed into draw pile on non-Attack cards.
+        if card.kind != "attack" and self.buffs.get("Hex", 0) > 0:
+            self.setup -= 14 * self.buffs["Hex"]
+            if self.draw_count is not None:
+                self.draw_count += self.buffs["Hex"]
+            self.trace.append(f"邪咒洗入 {self.buffs['Hex']} 张晕眩")
+        # Giant Head Slow & Time Eater Time Warp increment on every card played.
+        for i in self.living():
+            e = self.enemies[i]
+            if e.id == "GiantHead":
+                self.enemies[i] = replace(e, slow=e.slow + 1)
+                e = self.enemies[i]
+            if e.id == "TimeEater":
+                nxt = e.time_warp + 1
+                if nxt >= 12:
+                    self.enemies[i] = replace(e, time_warp=0, attack=e.attack + 2)
+                    self.refresh_intent(i)
+                    self.time_warp_ended = True
+                    self.trace.append("时间扭曲达 12 张，立即强制结束回合且时间吞噬者力量 +2")
+                else:
+                    self.enemies[i] = replace(e, time_warp=nxt)
         # Guardian Sharp Hide deals blockable Thorns damage on Attack cards.
         if card.kind == "attack" and sharp_hide_total > 0 and self.hp > 0:
             self.take_damage(sharp_hide_total, "尖刺外壳")
@@ -753,9 +842,13 @@ class Resolution:
         if cid == "Entrench":
             self.gain_block(self.block)
         if "block" in rule:
-            value = max(0, rule["block"][level] + self.dexterity)
-            if self.state.frail:
-                value = value * 3 // 4
+            if "NoBlockPower" in self.buffs:
+                value = 0
+                self.trace.append("无法获得格挡")
+            else:
+                value = max(0, rule["block"][level] + self.dexterity)
+                if self.state.frail:
+                    value = value * 3 // 4
             if cid == "Second Wind":
                 self.exhaust_group(block=value)
             else:
@@ -1024,6 +1117,8 @@ class Resolution:
                 self.exhaust(c, ending=True)
             if "burn" in c.rule:
                 burn += c.rule["burn"][c.level]
+        if "Constricted" in self.buffs:
+            burn += self.buffs["Constricted"]
         self.resolve_block_triggers()
         if not self.living():
             return 0
@@ -1032,11 +1127,13 @@ class Resolution:
         rem_block = self.block
         has_torii = self.has_relic("Torii")
         has_tungsten = self.has_relic("TungstenRod")
+        player_intangible = self.buffs.get("IntangiblePlayer", 0) > 0
         buf_charges = self.buffs.get("Buffer", 0)
         effective_unblocked = 0
         if burn > 0:
-            b_unblocked = max(0, burn - rem_block)
-            rem_block = max(0, rem_block - burn)
+            b_hit = min(burn, 1) if player_intangible else burn
+            b_unblocked = max(0, b_hit - rem_block)
+            rem_block = max(0, rem_block - b_hit)
             if b_unblocked > 0:
                 if has_tungsten:
                     b_unblocked = max(0, b_unblocked - 1)
@@ -1046,8 +1143,23 @@ class Resolution:
                 effective_unblocked += b_unblocked
         for i in self.living():
             e = self.enemies[i]
+            # Exploder detonates for 30 damage when Explosive reaches 1 at end of turn.
+            if e.explosive == 1:
+                exp_hit = 1 if player_intangible else 30
+                incoming += exp_hit
+                exp_unblocked = max(0, exp_hit - rem_block)
+                rem_block = max(0, rem_block - exp_hit)
+                if exp_unblocked > 0:
+                    if has_tungsten:
+                        exp_unblocked = max(0, exp_unblocked - 1)
+                    if exp_unblocked > 0 and buf_charges > 0:
+                        buf_charges -= 1
+                        exp_unblocked = 0
+                    effective_unblocked += exp_unblocked
             for _ in range(e.hits):
                 hit_dmg = e.incoming // e.hits
+                if player_intangible and hit_dmg > 1:
+                    hit_dmg = 1
                 incoming += hit_dmg
                 hit_unblocked = max(0, hit_dmg - rem_block)
                 rem_block = max(0, rem_block - hit_dmg)
@@ -1064,12 +1176,17 @@ class Resolution:
                     self.deal(i, retaliation)
                     if not self.enemies[i].hp:
                         break
-        # Encode Torii/TungstenRod/Buffer damage mitigation cleanly back into effective incoming.
-        if has_torii or has_tungsten or self.buffs.get("Buffer", 0) > 0:
+        # Encode Torii/TungstenRod/Buffer/Intangible damage mitigation cleanly back into effective incoming.
+        if (
+            has_torii
+            or has_tungsten
+            or player_intangible
+            or self.buffs.get("Buffer", 0) > 0
+        ):
             incoming = self.block + effective_unblocked
         if incoming > self.block and self.has_relic("Self Forming Clay"):
             self.clay_triggers += 1
-        # Surviving enemy end-of-turn Regenerate / Metallicize.
+        # Surviving enemy end-of-turn Regenerate / Metallicize / Plated Armor.
         for i in self.living():
             e = self.enemies[i]
             if e.regenerate:
@@ -1078,6 +1195,9 @@ class Resolution:
                 e = self.enemies[i]
             if e.metallicize:
                 self.enemies[i] = replace(e, block=min(999, e.block + e.metallicize))
+                e = self.enemies[i]
+            if e.plated_armor:
+                self.enemies[i] = replace(e, block=min(999, e.block + e.plated_armor))
         return incoming
 
 

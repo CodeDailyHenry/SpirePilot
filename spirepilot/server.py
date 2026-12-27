@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import __version__
 from .builds import Strategy
+from .capabilities import capability_manifest
 from .decision import evaluate
 from .sync import Frame, History
 
@@ -90,27 +91,7 @@ class DecisionTCPServer(socketserver.ThreadingTCPServer):
         self.clients_lock = threading.Lock()
         self.active_clients = 0
         self.handlers: set[_BridgeHandler] = set()
-        self.capabilities = capabilities or {
-            "scenes": [
-                "combat",
-                "neow",
-                "map",
-                "combat_reward",
-                "card_reward",
-                "boss_relic",
-                "chest",
-                "proceed",
-                "campfire",
-                "shop",
-                "event",
-                "upgrade",
-                "remove",
-                "transform",
-            ],
-            "acts": [1],
-            "characters": ["IRONCLAD"],
-            "read_only_default": True,
-        }
+        self.capabilities = capabilities or capability_manifest()
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tcp-decision")
         self._thread: threading.Thread | None = None
         super().__init__(address, _BridgeHandler)

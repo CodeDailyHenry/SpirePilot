@@ -320,6 +320,11 @@ public final class Collector implements PostUpdateSubscriber {
             relics.add(item);
         }
         obj.add("relics", relics);
+        JsonArray keys = new JsonArray();
+        if (Settings.hasRubyKey) keys.add("ruby");
+        if (Settings.hasEmeraldKey) keys.add("emerald");
+        if (Settings.hasSapphireKey) keys.add("sapphire");
+        obj.add("keys", keys);
     }
 
     private JsonObject snapshot() throws ReflectiveOperationException {

@@ -1,0 +1,59 @@
+"""Declarative capability registry by character, act, scene, and run goal."""
+
+SUPPORTED_CHARACTERS = frozenset({"IRONCLAD"})
+SUPPORTED_ACTS = frozenset({1, 2, 3})
+SUPPORTED_SCENES = frozenset(
+    {
+        "combat",
+        "neow",
+        "map",
+        "combat_reward",
+        "card_reward",
+        "boss_relic",
+        "chest",
+        "proceed",
+        "campfire",
+        "shop",
+        "event",
+        "upgrade",
+        "remove",
+        "transform",
+    }
+)
+GOALS = {
+    "act3": "通关第三章",
+    "heart": "集齐钥匙击杀心脏",
+}
+
+
+def check_combat(character: str, act: int, unsupported_cls):
+    if character not in SUPPORTED_CHARACTERS:
+        raise unsupported_cls(f"当前仅支持铁甲战士 · 收到 {character}")
+    if act not in SUPPORTED_ACTS:
+        raise unsupported_cls(f"当前支持第 1～3 章，暂不支持第 {act} 章")
+
+
+def check_scene(character: str, act: int, scene: str, unsupported_cls):
+    if character not in SUPPORTED_CHARACTERS:
+        raise unsupported_cls(f"当前仅支持铁甲战士 · 收到 {character}")
+    if act not in SUPPORTED_ACTS:
+        raise unsupported_cls(f"当前支持第 1～3 章，暂不支持第 {act} 章")
+    if scene not in SUPPORTED_SCENES:
+        raise unsupported_cls(f"暂未支持场景 · {scene}")
+
+
+def capability_manifest() -> dict:
+    return {
+        "characters": sorted(SUPPORTED_CHARACTERS),
+        "acts": sorted(SUPPORTED_ACTS),
+        "scenes": sorted(SUPPORTED_SCENES),
+        "goals": sorted(GOALS),
+        "read_only_default": True,
+        "execution_hotkeys": {
+            "dry_run": "F7",
+            "toggle_hud": "F8",
+            "single_step": "F9",
+            "combat_auto": "F10",
+            "full_act_auto": "F11",
+        },
+    }

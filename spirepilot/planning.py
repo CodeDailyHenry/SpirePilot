@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from .builds import UNREMOVABLE, Plan, Strategy
+from .capabilities import check_scene
 from .model import Unsupported, _items, _number, _text
 from .routes import routes
 
@@ -506,6 +507,150 @@ def _event(event_name, kind, obj, ratio, gold, plan, relics):
             return (55 if ratio >= 0.55 else 25), "省下金币但承受少量伤害。"
         if kind == "leave":
             return 50, "保留金币离开。"
+    # Act II (The City: 15 events)
+    if event_name == "Addict":
+        if kind == "pay":
+            return (86 if gold >= 85 else 30), "85 金币换取一件遗物，性价比很高。"
+        if kind == "steal":
+            if "Omamori" in relics:
+                return 92, "御守可抵消羞耻诅咒，免费获得遗物。"
+            return 35, "抢夺遗物但吃羞耻诅咒，虚弱/脆弱惩罚重。"
+        if kind == "leave":
+            return 45, "保留金币离开。"
+    if event_name == "BackToBasics":
+        if kind == "elegance":
+            rm = plan.best_target("remove")
+            return (84 if rm and rm.value == 100 else 72), "永久移除一张牌，精简牌组。"
+        if kind == "simplicity":
+            return 76, "升级全部打击与防御，基础牌较多时综合提升大。"
+    if event_name == "Beggar":
+        if kind == "pay":
+            return (84 if gold >= 75 else 30), "75 金币换删牌，低于多次商店删牌成本。"
+        if kind == "leave":
+            return 45, "保留金币离开。"
+    if event_name == "Colosseum":
+        if kind == "cowardice":
+            return (75 if ratio < 0.55 else 45), "血线偏低时稳健撤退，避免高强度连战。"
+        if kind == "victory":
+            return (82 if ratio >= 0.6 else 35), "血量充裕时挑战强敌换取丰厚遗物与金币奖励。"
+    if event_name == "CursedTome":
+        if kind in {"read", "continue"}:
+            return (78 if ratio >= 0.55 else 35), "血量充裕时继续阅读以获取强力书籍遗物。"
+        if kind == "take":
+            return (88 if ratio >= 0.45 else 30), "收下强力特殊遗物（死灵之书/手册/法典）。"
+        if kind in {"stop", "leave"}:
+            return (65 if ratio < 0.5 else 40), "及时止损保留生命。"
+    if event_name == "DrugDealer":
+        if kind == "jax":
+            return 74, "获得 J.A.X.，力量流可大幅放大输出。"
+        if kind == "transform":
+            return 80, "变化 2 张基础牌，整体牌组质量提升稳定。"
+        if kind == "mutagen":
+            return 84, "获得突变力量遗物，开局 +3 临时力量大幅提升首回合爆发。"
+    if event_name == "ForgottenAltar":
+        if kind == "idol":
+            return 88, "交出金神像换取鲜血神像，续航能力大幅提升。"
+        if kind == "sacrifice":
+            return (76 if ratio >= 0.55 else 30), "以当前生命换取 +5 最大生命，避开腐朽诅咒。"
+        if kind == "desecrate":
+            return (90 if "Omamori" in relics else 32), "有御守无伤抵消腐朽，否则诅咒每回合掉血。"
+    if event_name == "Ghosts":
+        if kind == "accept":
+            return (82 if ratio >= 0.45 else 72), "以一半最大生命换取无实体灵体牌，生存上限极高。"
+        if kind == "refuse":
+            return 66, "保留最大生命上限，稳健推进。"
+    if event_name == "KnowingSkull":
+        if kind == "potion":
+            return (68 if ratio >= 0.7 else 30), "血量充裕时用生命换取药水。"
+        if kind == "gold":
+            return (72 if ratio >= 0.7 else 30), "血量充裕时用生命换取 90 金币。"
+        if kind == "card":
+            return (62 if ratio >= 0.75 else 28), "用生命换取无色牌。"
+        if kind == "leave":
+            return 76, "保留当前血线直接离开。"
+    if event_name == "MaskedBandits":
+        if kind == "fight":
+            return (84 if (ratio >= 0.55 or gold >= 120) else 45), "击败盗贼保住金币并获红面具与战后奖励。"
+        if kind == "pay":
+            return (62 if gold <= 40 else 30), "金币很少或血线告急时花钱消灾。"
+    if event_name == "Nest":
+        if kind == "dagger":
+            return (78 if ratio >= 0.5 else 42), "失 6 血获得仪式匕首，后期成长空间高。"
+        if kind == "steal":
+            return 74, "无伤拿走金币，稳健实用。"
+    if event_name == "TheJoust":
+        if kind == "murderer":
+            return (74 if gold >= 50 else 30), "70% 胜率期望收益为正。"
+        if kind == "owner":
+            return 42, "30% 胜率方差较大，期望收益略低。"
+    if event_name == "TheLibrary":
+        if kind == "read":
+            return (82 if ratio >= 0.6 else 55), "从 20 张职业牌中任选 1 张，补核心组件极强。"
+        if kind == "sleep":
+            return (88 if ratio < 0.6 else 45), "免费回复 33% 最大生命，残血时优先级最高。"
+    if event_name == "TheMausoleum":
+        if kind == "open":
+            if "Omamori" in relics:
+                return 94, "御守可抵消苦恼诅咒，稳赚遗物。"
+            return 62, "获取遗物但有概率吃固有诅咒苦恼。"
+        if kind == "leave":
+            return 58, "稳健离开避免固有诅咒。"
+    if event_name == "Vampires":
+        if kind == "accept":
+            return (74 if "Blood Vial" in relics else 60), "将全部打击替换为噬咬，续航显著增强。"
+        if kind == "refuse":
+            return 68, "保留最大生命上限与现有打击协同。"
+    # Act III (The Beyond: 8 events)
+    if event_name == "Falling":
+        if kind in {"skill", "power", "attack"}:
+            return (76 if kind == "attack" else 68 if kind == "skill" else 52), "优先放弃最不影响核心运转的卡牌。"
+    if event_name == "MindBloom":
+        if kind == "fight":
+            return (92 if ratio >= 0.5 else 55), "击败第一章首领获得稀有遗物与丰厚奖励，性价比最高。"
+        if kind == "upgrade":
+            return (78 if ratio >= 0.75 else 35), "升级全牌组极强，但永久无法回血需极高血线与防线。"
+        if kind == "rich":
+            return (86 if "Omamori" in relics else 25), "有御守抵消两张凡庸，否则 999 金币代价过高。"
+        if kind == "heal":
+            return (82 if ratio < 0.45 else 30), "极低血线时满血救急，代价为疑虑诅咒。"
+    if event_name == "MoaiHead":
+        if kind == "idol":
+            return 86, "交出金神像换 333 金币，第三章商店变现极强。"
+        if kind == "jump":
+            return (84 if ratio < 0.5 else 35), "残血时以少量最大生命换取回满生命。"
+        if kind == "leave":
+            return 60, "血量健康且无金神像时直接离开。"
+    if event_name == "MysteriousSphere":
+        if kind == "open":
+            return (80 if ratio >= 0.65 else 38), "击败双球行者获得稀有遗物，血线健康时值得挑战。"
+        if kind == "leave":
+            return 62, "避免高伤战斗保留血线。"
+    if event_name == "SecretPortal":
+        if kind == "enter":
+            return 35, "跳过剩余楼层直达首领，通常损失过多成长机会。"
+        if kind == "leave":
+            return 80, "继续正常爬塔获取遗物、金币与强化机会。"
+    if event_name == "SensoryStone":
+        if kind == "recall_1":
+            return 78, "无伤获取 1 张无色牌，稳健划算。"
+        if kind == "recall_2":
+            return (74 if ratio >= 0.65 else 42), "失 5 血获取 2 张无色牌。"
+        if kind == "recall_3":
+            return (68 if ratio >= 0.75 else 28), "失 10 血获取 3 张无色牌。"
+    if event_name == "TombRedMask":
+        if kind == "mask":
+            return 94, "凭红面具免费领取 222 金币。"
+        if kind == "offer":
+            return (76 if gold <= 120 else 48), "金币不多时换取红面具性价比高。"
+        if kind == "leave":
+            return 58, "保留大额金币离开。"
+    if event_name == "WindingHalls":
+        if kind == "retrace":
+            return 78, "小幅降低最大生命，避免两张疯狂或苦恼诅咒污染牌库。"
+        if kind == "focus":
+            return (84 if ratio < 0.55 else 45), "回复 25% 生命但吃苦恼诅咒，仅在低血线或有御守时优先。"
+        if kind == "madness":
+            return (64 if ratio >= 0.65 else 30), "承伤换两张疯狂，依赖过牌与费用配合。"
     return None
 
 
@@ -528,6 +673,18 @@ def _evaluate(scene, kind, obj, data, ratio, gold, plan, relics):
             "bowl": (56, "放弃选牌，增加生命上限。"),
         }.get(kind)
     if scene == "campfire":
+        goal = data.get("goal", "act3")
+        keys = set(data.get("keys") or ()) if isinstance(data.get("keys"), list) else set()
+        act = int(data.get("act") or 1)
+        floor = int(data.get("floor") or 0)
+        if kind == "recall":
+            if goal == "heart" and "ruby" not in keys:
+                if act >= 3 and floor >= 45:
+                    return 99, "心脏路线最后阶段必须冥想取得红钥匙。"
+                if act >= 3:
+                    return 80, "心脏路线在第三章安排冥想取得红钥匙。"
+                return 32, "心脏路线可留到第三章再取红钥匙。"
+            return 20, "当前为第三章通关目标，取钥匙会放弃本次篝火收益。"
         if kind == "smith":
             choice = plan.best_target("upgrade")
             if choice:
@@ -537,7 +694,6 @@ def _evaluate(scene, kind, obj, data, ratio, gold, plan, relics):
                 96 if ratio < 0.55 else 40,
                 "当前生命偏低，优先恢复。" if ratio < 0.55 else "当前生命尚可。",
             ),
-            "recall": (22, "第一章仍有后续篝火机会，取钥匙需放弃本次收益。"),
             "lift": (76, "增加永久力量。"),
             "dig": (67, "遗物效果随机。"),
             "toke": (65, "精简牌组。"),
@@ -596,12 +752,12 @@ NOTES = {
 
 def _decide(data, strategy):
     scene = _text(data, "scene")
-    if (
-        scene not in TITLES
-        or _text(data, "character") != "IRONCLAD"
-        or _number(data, "act", 1) != 1
-    ):
-        raise Unsupported("仅支持铁甲战士第一章的已知决策场景")
+    check_scene(
+        _text(data, "character"),
+        _number(data, "act", 1),
+        scene,
+        Unsupported,
+    )
     _text(data, "run")
     _number(data, "floor")
     _number(data, "ascension", 0, 20)

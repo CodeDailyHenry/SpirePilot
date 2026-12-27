@@ -1,0 +1,28 @@
+{
+  "run": "example-act3",
+  "character": "IRONCLAD",
+  "act": 3,
+  "floor": 50,
+  "turn": 4,
+  "ascension": 7,
+  "player": {"hp": 54, "max_hp": 80, "energy": 4, "block": 0, "powers": {"Strength": 4}},
+  "relics": [{"id": "Burning Blood", "counter": -1}],
+  "hand": [
+    {"id": "Heavy Blade", "upgrades": 1, "cost": 2},
+    {"id": "Strike_R", "upgrades": 0, "cost": 1},
+    {"id": "Defend_R", "upgrades": 0, "cost": 1}
+  ],
+  "enemies": [
+    {
+      "id": "TimeEater",
+      "name": "时间吞噬者",
+      "hp": 34,
+      "max_hp": 456,
+      "block": 0,
+      "intent": "ATTACK",
+      "damage": 26,
+      "hits": 1,
+      "powers": {"Time Warp": 11}
+    }
+  ]
+}

@@ -1,14 +1,30 @@
-"""Act I Ironclad combat potion rules and retention (opportunity) costs."""
+"""Acts I-III Ironclad combat potion rules and retention (opportunity) costs."""
 
 from dataclasses import dataclass
 
 ELITES_AND_BOSSES = {
+    # Act I
     "GremlinNob",
     "Lagavulin",
     "Sentry",
     "SlimeBoss",
     "TheGuardian",
     "Hexaghost",
+    # Act II
+    "BookOfStabbing",
+    "GremlinLeader",
+    "SlaverBoss",
+    "BronzeAutomaton",
+    "Champ",
+    "TheCollector",
+    # Act III
+    "GiantHead",
+    "Nemesis",
+    "Reptomancer",
+    "AwakenedOne",
+    "Donu",
+    "Deca",
+    "TimeEater",
 }
 
 

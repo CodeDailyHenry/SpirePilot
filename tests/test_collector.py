@@ -185,8 +185,8 @@ def test_selection_ids_match_installed_ironclad_cards():
     }
 
 
-def test_act1_constants_match_installed_game_jar():
-    """Verify all combat enemy/relic/status/curse/shop/event constants against desktop-1.0.jar."""
+def test_act1_to_act3_constants_match_installed_game_jar():
+    """Verify all Acts I-III monster/relic/potion/status/curse/event IDs against desktop-1.0.jar."""
     javap = Path(os.environ.get("JAVA_HOME", "")) / "bin/javap.exe"
     game = (
         Path(os.environ.get("STEAMAPPS", "D:/steam/steamapps"))
@@ -206,14 +206,21 @@ def test_act1_constants_match_installed_game_jar():
         )
         return {
             cid.decode("ascii")
-            for cid in re.findall(rb'String (?:ID|POTION_ID|RELIC_ID) = "([^"]+)";', output)
+            for cid in re.findall(
+                rb'String (?:ID|POTION_ID|RELIC_ID) = "([^"]+)";', output
+            )
         }
 
     with zipfile.ZipFile(game) as jar:
         names = jar.namelist()
 
-    monsters = extract_ids(names, "com/megacrit/cardcrawl/monsters/exordium/")
-    assert ENEMIES <= monsters
+    monsters = (
+        extract_ids(names, "com/megacrit/cardcrawl/monsters/exordium/")
+        | extract_ids(names, "com/megacrit/cardcrawl/monsters/city/")
+        | extract_ids(names, "com/megacrit/cardcrawl/monsters/beyond/")
+    )
+    # Exclude non-encounter internal helper/error classes in exordium package.
+    assert ENEMIES == monsters - {"Apology Slime", "HexaghostBody", "HexaghostOrb"}
 
     relics = extract_ids(names, "com/megacrit/cardcrawl/relics/")
     assert RELICS <= relics
@@ -229,21 +236,25 @@ def test_act1_constants_match_installed_game_jar():
     assert {cid for cid, r in CARDS.items() if r.get("status")} <= statuses
     assert {cid for cid, r in CARDS.items() if r.get("curse")} <= curses
 
-    events = {
-        name[:-6].split("/")[-1]
-        for name in names
-        if name.startswith("com/megacrit/cardcrawl/events/exordium/")
-        and name.endswith(".class")
-        and "$" not in name
-    }
+    def event_classes(pkg):
+        return {
+            name[:-6].split("/")[-1]
+            for name in names
+            if name.startswith(f"com/megacrit/cardcrawl/events/{pkg}/")
+            and name.endswith(".class")
+            and "$" not in name
+        }
+
     assert {
-        "BigFish",
-        "GoldenWing",
-        "GoldenIdolEvent",
-        "LivingWall",
-        "ShiningLight",
-        "ScrapOoze",
-        "Sssserpent",
-        "GoopPuddle",
-        "Cleric",
-    } <= events
+        "BigFish", "Cleric", "DeadAdventurer", "GoldenIdolEvent", "GoldenWing",
+        "GoopPuddle", "LivingWall", "Mushrooms", "ScrapOoze", "ShiningLight", "Sssserpent",
+    } <= event_classes("exordium")
+    assert {
+        "Addict", "BackToBasics", "Beggar", "Colosseum", "CursedTome", "DrugDealer",
+        "ForgottenAltar", "Ghosts", "KnowingSkull", "MaskedBandits", "Nest",
+        "TheJoust", "TheLibrary", "TheMausoleum", "Vampires",
+    } <= event_classes("city")
+    assert {
+        "Falling", "MindBloom", "MoaiHead", "MysteriousSphere",
+        "SecretPortal", "SensoryStone", "TombRedMask", "WindingHalls",
+    } <= event_classes("beyond")

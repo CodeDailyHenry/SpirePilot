@@ -63,6 +63,10 @@ def routes(data, hp_ratio, gold, relics, plan=None):
     has_focus = bool(plan and plan.focus)
     potion_count = _combat_potions(data)
     boss = str(data.get("boss") or "")
+    goal = str(data.get("goal") or "act3")
+    keys = set(data.get("keys") or ()) if isinstance(data.get("keys"), list) else set()
+    act = int(data.get("act") or 1)
+    need_emerald = goal == "heart" and "emerald" not in keys
     need_attack = "attack" in gaps
     need_defense = "defense" in gaps
     need_area = "area" in gaps
@@ -114,7 +118,10 @@ def routes(data, hp_ratio, gold, relics, plan=None):
                 elif not need_attack and has_focus:
                     value += 2
             if room == "burning":
-                value -= 4
+                if need_emerald:
+                    value += 14 if act >= 3 else 4
+                else:
+                    value -= 4
             next_elites = 1
         else:
             value = {"fight": 1 if low else 4, "event": 3, "chest": 6}[room]
@@ -161,6 +168,8 @@ def routes(data, hp_ratio, gold, relics, plan=None):
             notes.append("牌组攻防较齐，适合争取精英")
         if boss:
             notes.append(f"本层首领 {boss}")
+        if need_emerald and any(r == "burning" for _, r in path):
+            notes.append("心脏路线可经由强化精英取绿钥匙")
         reason = "  /  ".join(summary) + (" · " + "；".join(notes) if notes else "")
         yield (
             score,

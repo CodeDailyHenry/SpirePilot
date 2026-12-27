@@ -1,8 +1,8 @@
 # SpirePilot
 
-Windows 上的《杀戮尖塔》一代中文只读决策助手。支持铁甲战士第一章的鲸鱼奖励、地图选路、单回合战斗、战后选牌、篝火、商店和部分事件。助手只读取可见信息，所有计算和回放留在本机，操作由你完成。
+Windows 上的《杀戮尖塔》一代中文决策助手，覆盖铁甲战士**第 1 ～ 3 章**完整流程（鲸鱼奖励、地图选路、单回合战斗、战后奖励、选牌、首领遗物、宝箱、篝火、商店与三章事件）。默认以**只读高亮提示**运行，所有计算和回放留在本机；并支持本机显式触发的演练（`F7`）、游戏内 HUD 显隐（`F8`）、单步执行（`F9`）、单场战斗自动运行（`F10`）与整章自动流程（`F11`）。示例与历史回放**永远没有执行权**，始终只读玩家可见信息。
 
-**桌面助手 v0.5.0 搭配采集 Mod v0.2.3。** 铁甲战士的 75 张原版红牌均有选牌和单回合战斗规则，并已覆盖第一章全部 25 种敌人、黏液与常见诅咒、62 个遗物、25 种战斗药水及 9 个高频图文事件。第二阶段主流程已实机验收，第三阶段与需求 004（阶段 A ～ C）已完成本机离线、JAR 常量与打包端到端测试，待游戏内复核。见[实机记录](docs/playtest.md)、[需求 004 实施计划](docs/roadmap.md)和[开发交接](AGENTS.md)。
+**桌面助手 v0.9.0 搭配 Mod v0.4.0。** 铁甲战士 75/75 原版红牌均有选牌和单回合战斗规则，已通过本机 `desktop-1.0.jar` 常量核对覆盖第 1～3 章全部 **62 种实战敌人**、**149 个遗物**、**25 种战斗药水**、**5 种状态 / 12 种诅咒**及 **48 个原版事件**，支持原生游戏内 HUD 高亮与 TCP v2 双向决策服务（`--serve`）。PR 1 ～ PR 7 已全部完成离线、JAR 常量与打包端到端测试，待游戏内整体实机验收。见[实机记录](docs/playtest.md)、[规则覆盖](docs/coverage.md)、[通信协议](docs/protocol.md)和[开发交接](AGENTS.md)。
 
 ## 试用战斗建议
 
@@ -29,7 +29,7 @@ Windows 上的《杀戮尖塔》一代中文只读决策助手。支持铁甲战
 
 ## 其他示例
 
-在本地项目中双击 [start.cmd](start.cmd)，打开「示例局面」。已打包的版本也可以直接运行 `dist\v0.5.0\SpirePilot\SpirePilot.exe`，请保留旁边的 `_internal` 目录。全新克隆只带源码，启动脚本会用 Python 3.11 创建虚拟环境并安装 Qt。
+在本地项目中双击 [start.cmd](start.cmd)，打开「示例局面」。已打包的版本也可以直接运行 `dist\v0.9.0\SpirePilot\SpirePilot.exe`（或 `SpirePilot.exe --serve` 无界面后台模式），请保留旁边的 `_internal` 目录。全新克隆只带源码，启动脚本会用 Python 3.11 创建虚拟环境并安装 Qt。
 
 使用采集器 v0.2.0 或更早版本时，请先退出游戏和 ModTheSpire，再运行 [install-mod.cmd](install-mod.cmd)。v0.2.0 会漏掉带「返回」按钮的正式选路地图，v0.1.x 只能发送战斗数据。
 
@@ -75,10 +75,13 @@ Windows 上的《杀戮尖塔》一代中文只读决策助手。支持铁甲战
 稳定局面自动写入 `%LOCALAPPDATA%\SpirePilot\history.sqlite3`，示例不会写入。历史回放下拉框列出最近 200 条记录。非战斗场景同时显示当时保存的策略与首选，以及用当前策略重新计算的建议。旧记录缺少策略时如实标注。数据库保留收到的稳定快照及已完成的实时建议，不推断玩家究竟点了哪张牌。处于示例或回放页时，仍会记录真实采集器发来的稳定快照。可用 `--db` 指定其他数据库。
 
 ```powershell
+.\.venv\Scripts\python.exe -X utf8 -m spirepilot --serve
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --demo
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\neow.json
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\strength.json
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\uppercut_v64.json
+.\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\act2_byrd.json
+.\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\act3_time_eater.json --goal heart
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\build_mix.json --lock exhaust
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\card_reward_v69.json --prefer strength
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --list

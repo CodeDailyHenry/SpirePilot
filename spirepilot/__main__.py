@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .builds import FOCUSES, Strategy
+from .capabilities import GOALS
 from .decision import evaluate
 from .model import Unsupported
 from .planning import TITLES, historical
@@ -88,6 +89,12 @@ def main():
         default="auto",
         help="桌面实时数据源选择，默认 auto（v2 优先，单数据源）",
     )
+    parser.add_argument(
+        "--goal",
+        choices=tuple(GOALS),
+        default="act3",
+        help="整局目标：act3（默认，通关第三章）或 heart（集齐钥匙击杀心脏）",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="打开示例窗口")
     mode.add_argument("--serve", action="store_true", help="启动无界面 TCP v2 决策服务")
@@ -113,7 +120,10 @@ def main():
             serve_forever((TCP_ADDRESS[0], args.serve_port), db_path=args.db)
             return 0
         if args.analyze:
-            analyze(json.loads(args.analyze.read_text(encoding="utf-8-sig")), strategy)
+            raw = json.loads(args.analyze.read_text(encoding="utf-8-sig"))
+            if isinstance(raw, dict) and "goal" not in raw:
+                raw["goal"] = args.goal
+            analyze(raw, strategy)
             return 0
         with History(args.db) as history:
             if args.list:

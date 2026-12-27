@@ -1,0 +1,28 @@
+{
+  "run": "example-act2",
+  "character": "IRONCLAD",
+  "act": 2,
+  "floor": 19,
+  "turn": 1,
+  "ascension": 7,
+  "player": {"hp": 62, "max_hp": 80, "energy": 3, "block": 0, "powers": {}},
+  "relics": [{"id": "Burning Blood", "counter": -1}],
+  "hand": [
+    {"id": "Sword Boomerang", "upgrades": 0, "cost": 1},
+    {"id": "Defend_R", "upgrades": 0, "cost": 1},
+    {"id": "Strike_R", "upgrades": 0, "cost": 1}
+  ],
+  "enemies": [
+    {
+      "id": "Byrd",
+      "name": "异鸟",
+      "hp": 28,
+      "max_hp": 28,
+      "block": 0,
+      "intent": "ATTACK",
+      "damage": 1,
+      "hits": 6,
+      "powers": {"Flight": 3}
+    }
+  ]
+}
