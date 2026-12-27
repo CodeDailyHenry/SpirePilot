@@ -343,12 +343,35 @@ def recommendation(layout, result):
     first = best.steps[0] if best.steps else None
     panel = box(layout, "warning" if best.outcome.lethal else "reco", 14, 8)
     title = row(panel)
-    title.addWidget(label("下一步" if result.complete else "当前最佳", "mint"))
+    title.addWidget(
+        label(
+            "按已知效果比较"
+            if result.conditional
+            else "下一步"
+            if result.complete
+            else "当前最佳",
+            "mint",
+        )
+    )
     title.addStretch()
-    title.addWidget(label(outcome(best), "coral" if best.outcome.lethal else "tag"))
+    prefix = "直接结束 · " if result.conditional and not first else ""
+    title.addWidget(
+        label(prefix + outcome(best), "coral" if best.outcome.lethal else "tag")
+    )
     action = row(panel)
     action.addWidget(
-        label(play_text(first) if first else "结束回合", "action", True), 1
+        label(
+            play_text(first)
+            if first
+            else "先核对待结算选项"
+            if result.conditional and not best.outcome.won
+            else "结束回合将致死"
+            if best.outcome.lethal
+            else "结束回合",
+            "action",
+            True,
+        ),
+        1,
     )
     if first:
         action.addWidget(
@@ -382,6 +405,7 @@ def board(layout, raw, result):
             f"{name} {powers[key]}"
             for key, name in (
                 ("Vulnerable", "易伤"),
+                ("Weakened", "虚弱"),
                 ("Curl Up", "蜷身"),
                 ("Artifact", "人工制品"),
                 ("Ritual", "仪式"),
@@ -408,6 +432,8 @@ def board(layout, raw, result):
         header.addWidget(label(f"{i + 1:02d}", "small"))
         header.addStretch()
         cost = card["cost"]
+        if cost == -9 and "Corruption" in raw["player"]["powers"]:
+            cost = 0
         fee = f"{cost} 费" if cost >= 0 else ("X 费" if cost == -1 else "—")
         header.addWidget(label(fee, "amber"))
         name = label(card_name(card), "mint" if chosen else "white", True)

@@ -22,6 +22,8 @@ INTENTS = {
 def card_name(item):
     rule = CARDS.get(item["id"])
     if rule:
+        if item["id"] == "Searing Blow" and item.get("upgrades"):
+            return f"灼热攻击+{item['upgrades']}"
         return rule["name"] + ("+" if item.get("upgrades") else "")
     return str(item.get("name") or item["id"])
 
@@ -46,18 +48,32 @@ def line(candidate: Candidate):
 
 def outcome(candidate: Candidate):
     o = candidate.outcome
+    if o.pending:
+        return "结算后重算"
+    if o.ended:
+        return "结束回合后击杀"
     if o.won:
         return "本回合击杀"
     if o.lethal:
         return f"致命伤害 {o.loss}"
-    return f"预计掉血 {o.loss}" if o.loss else "预计无伤"
+    if o.healed:
+        return f"预计净回复 {o.healed}"
+    return f"预计净掉血 {o.loss}" if o.loss else "预计生命不变"
 
 
 def reason(result: Result):
     best = result.best
     o = best.outcome
+    if o.pending:
+        return "、".join(o.pending) + "。仅列出当前可判断的步骤，请等新局面后重算。"
+    change = f"净回复 {o.healed}" if o.healed else f"净掉血 {o.loss}"
+    if o.ended:
+        return f"结束回合后由持续伤害或反伤击杀，预计{change}。"
     if o.won:
-        return f"清除全部威胁，避免 {result.baseline.loss} 点战损。无需结束回合。"
+        return f"清除全部威胁，预计{change}。无需结束回合。"
+    if result.conditional and not best.steps:
+        warning = "直接结束有致命风险。" if o.lethal else ""
+        return warning + "以下效果需结算后重算。" + " / ".join(result.conditional)
     if o.lethal:
         return "当前方案仍会受到致命伤害，请检查可用药水。"
     if not best.steps:
@@ -65,16 +81,22 @@ def reason(result: Result):
     saved = result.baseline.loss - o.loss
     benefit = (
         f"比直接结束回合少掉 {saved} 点生命。"
-        if saved
+        if saved > 0
         else f"敌方剩余 {o.remaining} 点生命。"
     )
-    return f"剩余攻击 {o.incoming}，格挡 {o.block}。{benefit}"
+    note = next((s for s in result.conditional if "需采集器" in s), "")
+    return f"剩余攻击 {o.incoming}，格挡 {o.block}。{benefit}" + note
 
 
 def summary(result: Result):
+    label = "已穷举" if result.complete else "当前最佳，搜索受限"
+    if result.conditional:
+        label = (
+            "搜索受限，操作后重算" if result.truncated else "含待结算分支，操作后重算"
+        )
     return "  ·  ".join(
         [
-            "已穷举" if result.complete else "当前最佳，搜索受限",
+            label,
             f"{result.nodes} 个节点",
             f"{result.elapsed_ms:g} ms",
         ]

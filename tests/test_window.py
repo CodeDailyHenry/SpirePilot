@@ -65,6 +65,17 @@ def send(window, seq, phase, data=None):
         client.sendto(json.dumps(msg).encode(), window.sock.getsockname())
 
 
+def test_uppercut_then_unresolved_random_action(window, targets):
+    send(window, 1, "ready", choice("uppercut_v64"))
+    wait_for(window, "13 伤害")
+    text = content(window)
+    assert "手牌 5" in text and "9 伤害" in text and "29 点生命" in text
+    targets["hand"] = [dict(id="Sword Boomerang", upgrades=0, cost=1)]
+    send(window, 2, "ready", targets)
+    wait_for(window, "先核对待结算选项")
+    assert "随机攻击" in content(window) and "上勾拳" not in content(window)
+
+
 def test_live_invalidation_and_offline_replay(window, sample):
     send(window, 1, "ready", sample)
     wait_for(window, "84 伤害")

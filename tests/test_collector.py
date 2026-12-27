@@ -12,15 +12,15 @@ import pytest
 
 from spirepilot.combat import search
 from spirepilot.ironclad import RULES
-from spirepilot.model import parse_state
+from spirepilot.model import CARDS, parse_state
 from spirepilot.planning import NEOW
-from spirepilot.sync import ADDRESS, Feed
+from spirepilot.sync import Feed
 
 
-def test_java_publisher_to_python(probe_command, sample):
+def test_java_publisher_to_python(probe_command, probe_address, sample):
     feed = Feed()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
-        server.bind(ADDRESS)
+        server.bind(probe_address)
         server.settimeout(6)
         with subprocess.Popen(probe_command) as probe:
             for changed, phase, version in [
@@ -82,3 +82,6 @@ def test_selection_ids_match_installed_ironclad_cards():
     ids = re.findall(rb'String ID = "([^"]+)";', output)
     assert len(ids) == len(classes)
     assert {cid.decode("ascii") for cid in ids} == set(RULES)
+    assert {cid.decode("ascii") for cid in ids} == {
+        cid for cid, rule in CARDS.items() if not rule.get("unplayable")
+    }

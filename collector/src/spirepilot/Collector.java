@@ -14,6 +14,7 @@ import com.megacrit.cardcrawl.core.Settings;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.monsters.AbstractMonster;
 import com.megacrit.cardcrawl.powers.AbstractPower;
+import com.megacrit.cardcrawl.powers.CombustPower;
 import com.megacrit.cardcrawl.relics.AbstractRelic;
 import com.megacrit.cardcrawl.rooms.AbstractRoom;
 import com.megacrit.cardcrawl.ui.panels.EnergyPanel;
@@ -27,7 +28,7 @@ public final class Collector implements PostUpdateSubscriber {
     private long lastSample;
     private int playerIdentity;
     private String run;
-    private Field multi, count;
+    private Field multi, count, combustCost;
     private boolean loggedError;
 
     public static void initialize() {
@@ -148,7 +149,27 @@ public final class Collector implements PostUpdateSubscriber {
         obj.addProperty("turn", GameActionManager.turn);
         JsonObject self = creature(player);
         self.addProperty("energy", EnergyPanel.totalCount);
+        // The Combust tooltip shows both the total damage and the HP cost.
+        for (AbstractPower power : player.powers) {
+            if (power instanceof CombustPower) {
+                if (combustCost == null) {
+                    combustCost = CombustPower.class.getDeclaredField("hpLoss");
+                    combustCost.setAccessible(true);
+                }
+                self.addProperty("combust_cost", combustCost.getInt(power));
+            }
+        }
         obj.add("player", self);
+
+        // Only totals from inspectable piles. Never expose draw order or a top card.
+        obj.addProperty("draw_count", player.drawPile.size());
+        obj.addProperty("discard_count", player.discardPile.size());
+        int retrievable = 0;
+        for (AbstractCard card : player.exhaustPile.group) {
+            if (!"Exhume".equals(card.cardID)) retrievable++;
+        }
+        obj.addProperty("exhume_count", retrievable);
+        obj.addProperty("strike_count", com.megacrit.cardcrawl.cards.red.PerfectedStrike.countCards());
 
         JsonArray hand = new JsonArray();
         for (AbstractCard card : player.hand.group) {
@@ -174,6 +195,13 @@ public final class Collector implements PostUpdateSubscriber {
             enemy.addProperty("intent", intent);
             enemy.addProperty("damage", attack ? monster.getIntentDmg() : 0);
             enemy.addProperty("hits", attack ? hits(monster) : 0);
+            // Only use the active visible attack. Hidden intent exits in phase().
+            if (attack) {
+                int base = monster.getIntentBaseDmg();
+                AbstractPower strength = monster.getPower("Strength");
+                if (base >= 0) enemy.addProperty("attack_base",
+                    Math.max(0, base + (strength == null ? 0 : strength.amount)));
+            }
             enemies.add(enemy);
         }
         obj.add("enemies", enemies);

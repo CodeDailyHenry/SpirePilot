@@ -1,10 +1,10 @@
 """Single-turn deterministic rules and bounded search, shared by live and replay."""
 
-from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from time import perf_counter
 from typing import Callable, Iterator
 
+from .effects import Resolution, choices
 from .model import State
 
 
@@ -12,6 +12,7 @@ from .model import State
 class Action:
     slot: int
     target: int | None = None
+    choice: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,12 +39,17 @@ class Step:
 class Outcome:
     won: bool
     lethal: bool
+    self_lethal: bool
     kills: int
     remaining: int
     incoming: int
     block: int
     loss: int
     energy: int
+    pending: tuple[str, ...]
+    ended: bool
+    setup: int
+    healed: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +66,9 @@ class Candidate:
             -o.loss,
             o.kills,
             -o.remaining,
+            o.healed,
+            o.setup if not o.won else 0,
+            not o.pending,
             o.energy,
             -len(self.steps),
         )
@@ -72,140 +81,90 @@ class Result:
     nodes: int
     complete: bool
     elapsed_ms: float
+    conditional: tuple[str, ...] = ()
+    truncated: bool = False
 
     @property
     def best(self):
         return self.candidates[0]
 
 
+def cost(state, card):
+    if card.rule.get("x_cost"):
+        return state.energy
+    if card.kind == "skill" and "Corruption" in dict(state.buffs):
+        return 0
+    return card.cost
+
+
 def legal(state: State) -> Iterator[Action]:
     targets = [i for i, e in enumerate(state.enemies, 1) if e.hp]
-    if not targets:
+    if not targets or state.pending or state.hp <= 0:
         return
     for card in state.hand:
-        if card.cost > state.energy or card.rule.get("unplayable"):
+        if card.rule.get("unplayable") or cost(state, card) > state.energy:
+            continue
+        if card.id == "Clash" and any(c.kind != "attack" for c in state.hand):
             continue
         if card.rule.get("target") == "one":
             for target in targets:
                 yield Action(card.slot, target)
         else:
-            yield Action(card.slot)
+            slots = choices(card, state.hand)
+            if len(slots) > 1:
+                for slot in slots:
+                    yield Action(card.slot, choice=slot)
+            else:
+                yield Action(card.slot)
 
 
 def apply(state: State, action: Action) -> Step:
     if action not in legal(state):
         raise ValueError("无效手牌、目标或费用")
     card = next(c for c in state.hand if c.slot == action.slot)
-    rule, level = card.rule, card.upgrades
-    enemies = list(state.enemies)
-    paid = state.energy if rule.get("x_cost") else card.cost
-    energy = state.energy - paid
-    block, strength = state.block, state.strength
-    trace = []
-    damage = 0
-    hits_done = [0] * len(enemies)
-    # Card effects are enqueued before reactions. Targets keep their original indices.
-    queue = deque()
-    if "strength" in rule or rule.get("double"):
-        queue.append(("strength", None))
-    if "block" in rule:
-        queue.append(("block", None))
-    if "target" in rule:
-        for i, enemy in enumerate(enemies):
-            if enemy.hp and (action.target == i + 1 or rule["target"] == "all"):
-                hits = paid if rule.get("x_cost") else rule.get("hits", (1, 1))[level]
-                for _ in range(hits):
-                    queue.append(("hit", i))
-                if "vulnerable" in rule:
-                    queue.append(("vulnerable", i))
-
-    while queue:
-        effect, i = queue.popleft()
-        if effect == "strength":
-            bonus = strength if rule.get("double") else rule["strength"][level]
-            old = strength
-            strength = max(-999, min(999, strength + bonus))
-            trace.append(f"力量 {old} → {strength}")
-            continue
-        if effect == "block":
-            amount = max(0, rule["block"][level] + state.dexterity)
-            block = min(999, block + (amount * 3 // 4 if state.frail else amount))
-            trace.append(f"格挡 {block}")
-            continue
-
-        enemy = enemies[i]
-        if not enemy.hp:
-            continue
-        if effect == "hit":
-            base = block if rule.get("use_block") else rule["damage"][level]
-            raw = max(0, base + strength * rule.get("scaling", (1, 1))[level])
-            hit = raw * (3 if state.weak else 4) * (3 if enemy.vulnerable else 2) // 8
-            damage += hit
-            lost = max(0, hit - enemy.block)
-            hp = max(0, enemy.hp - lost)
-            enemies[i] = replace(enemy, hp=hp, block=max(0, enemy.block - hit))
-            # Hits for one target are consecutive. Count only those resolved
-            # before death and keep the UI trace to one line per target.
-            hits_done[i] += 1
-            count = hits_done[i]
-            if count == 1:
-                trace.append(f"{hit} 伤害")
-            else:
-                trace[-1] = f"{hit} × {count} = {hit * count} 伤害"
-            if not hp:
-                trace.append(f"{enemy.name} 已击杀")
-            elif lost and enemy.curl:
-                queue.append(("curl", i))
-        elif effect == "curl" and enemy.curl:
-            enemies[i] = replace(
-                enemy, block=min(999, enemy.block + enemy.curl), curl=0
-            )
-            trace.append(f"蜷身 +{enemy.curl} 格挡")
-        elif effect == "vulnerable":
-            if enemy.artifact:
-                enemies[i] = replace(enemy, artifact=enemy.artifact - 1)
-                trace.append(f"{enemy.name} 的人工制品抵消易伤")
-                continue
-            amount = rule[effect][level]
-            enemies[i] = replace(enemy, vulnerable=enemy.vulnerable + amount)
-            trace.append(f"易伤 +{amount}")
-
-    if rule.get("exhaust"):
-        trace.append("消耗")
-    if "shuffle" in rule:
-        trace.append(f"将{rule['shuffle']}洗入抽牌堆")
-    next_state = replace(
-        state,
-        energy=energy,
-        strength=strength,
-        block=block,
-        enemies=tuple(enemies),
-        hand=tuple(c for c in state.hand if c != card),
-    )
+    paid = cost(state, card)
+    index = action.target - 1 if action.target else None
     target = ""
-    if action.target:
-        target = f"{action.target} 号 {enemies[action.target - 1].name}"
-    elif rule.get("target") == "all":
+    if index is not None:
+        target = f"{action.target} 号 {state.enemies[index].name}"
+    elif card.rule.get("target") == "all":
         target = "全体敌人"
+    slots = choices(card, state.hand)
+    choice = action.choice or (slots[0] if slots else None)
+    if choice:
+        c = next(c for c in state.hand if c.slot == choice)
+        target = f"手牌 {choice} {c.name}" if choice <= 10 else f"新生成的{c.name}"
+    turn = Resolution(state)
+    after = turn.play(card, index, choice, paid)
     return Step(
-        next_state, Played(action, card.name, target, paid, damage, tuple(trace))
+        after, Played(action, card.name, target, paid, turn.damage, tuple(turn.trace))
     )
 
 
 def finish(state: State) -> Outcome:
-    """End turn now. Report incoming HP damage before post-combat healing."""
-    surviving = [enemy for enemy in state.enemies if enemy.hp]
-    incoming = sum(e.incoming for e in surviving)
-    loss = max(0, incoming - state.block)
+    """Project ending now, including self-costs, recovery and visible end effects."""
+    turn = Resolution(state)
+    immediate = not turn.living()
+    incoming = turn.end_turn()
+    surviving = [e for e in turn.enemies if e.hp]
+    damage = max(0, incoming - turn.block)
+    lethal = damage >= turn.hp
+    delta = state.initial_hp - turn.hp + damage
+    won = not surviving and not lethal and not turn.pending
     return Outcome(
-        not surviving,
-        loss >= state.hp,
+        won,
+        lethal,
+        turn.hp <= 0,
         len(state.enemies) - len(surviving),
         sum(e.hp for e in surviving),
         incoming,
-        state.block,
-        loss,
+        turn.block,
+        max(0, delta),
         state.energy,
+        tuple(turn.pending),
+        won and not immediate,
+        state.setup,
+        max(0, -delta),
     )
 
 
@@ -216,7 +175,7 @@ def search(
     budget_ms=300,
     cancelled: Callable[[], bool] = lambda: False,
 ) -> Result:
-    """Keep one best continuation per distinct first play and always compare stopping."""
+    """Search visible branches. Stop before any card, target or outcome is guessed."""
     start = perf_counter()
     deadline = start + budget_ms / 1000
     baseline = finish(state)
@@ -224,6 +183,7 @@ def search(
     seen = set()
     nodes = 0
     complete = True
+    conditional = dict.fromkeys(baseline.pending)
 
     def visit(current, path):
         nonlocal nodes, complete
@@ -237,17 +197,36 @@ def search(
             return
         seen.add(key)
         candidate = Candidate(path, finish(current))
-        if first not in choices or candidate.rank > choices[first].rank:
+        for message in candidate.outcome.pending:
+            source = (
+                path[-1].name + " · " if path and message in current.pending else ""
+            )
+            conditional.setdefault(source + message, None)
+        # A fatal end-of-turn HP cost can still be avoided by killing or
+        # healing now. Keep searching, but don't propose stopping here.
+        if not candidate.outcome.self_lethal and (
+            first not in choices or candidate.rank > choices[first].rank
+        ):
             choices[first] = candidate
         equivalent = set()
         cards = {card.slot: card for card in current.hand}
         for action in legal(current):
             card = cards[action.slot]
-            signature = (card.id, card.cost, card.upgrades, action.target)
+            signature = (
+                card.id,
+                card.cost,
+                card.upgrades,
+                card.rampage,
+                action.target,
+                action.choice,
+            )
             if signature in equivalent:
                 continue
             equivalent.add(signature)
             step = apply(current, action)
+            if step.state.hp <= 0:
+                # Paying the last HP is never an escape from lethal incoming damage.
+                continue
             visit(step.state, path + (step.played,))
             if not complete:
                 return
@@ -258,6 +237,8 @@ def search(
         tuple(ordered[:3]),
         baseline,
         nodes,
-        complete,
+        complete and not conditional,
         round((perf_counter() - start) * 1000, 2),
+        tuple(conditional),
+        not complete,
     )

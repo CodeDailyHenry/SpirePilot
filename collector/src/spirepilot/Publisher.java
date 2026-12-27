@@ -16,8 +16,15 @@ final class Publisher {
     private long version, sequence, lastSent;
     private String lastPhase = "";
     private JsonObject lastState;
+    private final int port;
 
     Publisher() {
+        this(47321);
+    }
+
+    // The test probe uses a disposable loopback endpoint, never the live desktop.
+    Publisher(int port) {
+        this.port = port;
         Thread worker = new Thread(this::send, "SpirePilot-local");
         worker.setDaemon(true);
         worker.start();
@@ -56,7 +63,7 @@ final class Publisher {
                 try (DatagramSocket socket = new DatagramSocket(0, loopback)) {
                     while (true) {
                         byte[] bytes = pending.take();
-                        socket.send(new DatagramPacket(bytes, bytes.length, loopback, 47321));
+                        socket.send(new DatagramPacket(bytes, bytes.length, loopback, port));
                     }
                 }
             } catch (IOException | SecurityException failure) {

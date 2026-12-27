@@ -112,10 +112,9 @@ def test_v69_reward_explains_every_option_and_keeps_combat_separate(sample):
     ):
         assert term in option.reason
     for index in (0, 1):
-        assert "战斗模拟" in advice.options[index].reason
+        assert "暂未纳入" not in advice.options[index].reason
         sample["hand"][0]["id"] = raw["options"][index]["id"]
-        with pytest.raises(Unsupported, match="手牌"):
-            parse_state(sample)
+        assert parse_state(sample).hand[0].name == advice.options[index].label
     assert "战斗模拟" not in advice.options[2].reason
 
 
@@ -203,10 +202,10 @@ def test_grid_uses_the_visible_selection(name, slot):
     assert decide(raw).pick != slot
 
 
-def test_reward_upgrade_and_unsupported_combat_disclosure():
+def test_reward_upgrade_and_new_combat_coverage():
     raw = scene("card_reward")
     base = raw["options"][1]
     raw["options"] = [base, dict(base, upgrades=1, label="顺劈斩+")]
     assert decide(raw).pick == 1
     raw["options"][0].update(id="Immolate", label="燔祭")
-    assert "战斗模拟" in decide(raw).options[0].reason
+    assert "暂未纳入" not in decide(raw).options[0].reason

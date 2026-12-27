@@ -2,7 +2,13 @@
 
 Windows 上的《杀戮尖塔》一代中文只读决策助手。支持铁甲战士第一章的鲸鱼奖励、地图选路、单回合战斗、战后选牌、篝火、商店和部分事件。助手只读取可见信息，所有计算和回放留在本机，操作由你完成。
 
-**桌面助手 v0.3.0 搭配采集 Mod v0.2.1。** 已安装这个 Mod 时只需更新桌面端。第二阶段主流程已实机验收，第三阶段的构筑建议已通过离线和本机集成测试，待游戏内复核。见[实机记录](docs/playtest.md)和[开发交接](AGENTS.md)。
+**桌面助手 v0.3.1 搭配采集 Mod v0.2.2。** 铁甲战士的 75 张原版红牌均有选牌和单回合战斗规则。第二阶段主流程已实机验收，第三阶段构筑和战斗扩展已在本机离线测试，待游戏内复核。见[实机记录](docs/playtest.md)和[开发交接](AGENTS.md)。
+
+## 试用战斗建议
+
+双击 [start.cmd](start.cmd)，在「示例局面」选择「上勾拳 · 第 2 层 v64」。[这个局面](examples/uppercut_v64.json)有 3 点能量，邪教徒本回合强化。先用第 5 张上勾拳打 13 点并施加虚弱和易伤，再用打击打 9 点，敌人从 51 血降至 29 血。[查看窗口截图](docs/uppercut.png)
+
+已经用 v0.2.1 采集器开局时，可以保留游戏，关闭旧助手再运行 [start.cmd](start.cmd)。上勾拳等牌能直接计算。等退出游戏和 ModTheSpire 后，再运行 [install-mod.cmd](install-mod.cmd) 更新采集器，补充完美打击计数、自燃代价和攻击修正等信息。旧回放仍可读取。
 
 ## 试用本局构筑
 
@@ -23,7 +29,7 @@ Windows 上的《杀戮尖塔》一代中文只读决策助手。支持铁甲战
 
 ## 其他示例
 
-在本地项目中双击 [start.cmd](start.cmd)，打开「示例局面」。已打包的版本也可以直接运行 `dist\v0.3.0\SpirePilot\SpirePilot.exe`，请保留旁边的 `_internal` 目录。全新克隆只带源码，启动脚本会用 Python 3.11 创建虚拟环境并安装 Qt。
+在本地项目中双击 [start.cmd](start.cmd)，打开「示例局面」。已打包的版本也可以直接运行 `dist\v0.3.1\SpirePilot\SpirePilot.exe`，请保留旁边的 `_internal` 目录。全新克隆只带源码，启动脚本会用 Python 3.11 创建虚拟环境并安装 Qt。
 
 使用采集器 v0.2.0 或更早版本时，请先退出游戏和 ModTheSpire，再运行 [install-mod.cmd](install-mod.cmd)。v0.2.0 会漏掉带「返回」按钮的正式选路地图，v0.1.x 只能发送战斗数据。
 
@@ -54,13 +60,13 @@ Windows 上的《杀戮尖塔》一代中文只读决策助手。支持铁甲战
 
 ## 结果如何解读
 
-非战斗场景使用启发式规则。建议随可见候选、资源和场景变化，随机结果揭晓后重新评估。选牌与战斗规则覆盖范围不同，未纳入战斗模拟的候选牌有单独提示。战后奖励、商店及升级、移除、变化弹窗遇到未知项时，保持原顺序并注明仅比较已知选项。没有可比较项时不指定首选。鲸鱼或事件存在未知可选项时暂停排序。
+非战斗场景使用启发式规则。建议随可见候选、资源和场景变化，随机结果揭晓后重新评估。选牌与战斗分别维护规则。战后奖励、商店及升级、移除、变化弹窗遇到未知项时，保持原顺序并注明仅比较已知选项。没有可比较项时不指定首选。鲸鱼或事件存在未知可选项时暂停排序。
 
 战斗中，出牌时立即撤下旧建议，灰显上次局面。结算超过 450 毫秒才在顶部显示「结算中」。
 
-优先比较本回合能否结束战斗和能否存活，再按预计掉血更少、击杀更多、敌方总剩余生命更低、剩余能量更多、出牌更少排序。每种首步只保留一个最佳后续，最多展示三个方案。分支包含随时结束回合。击杀所有敌人后停止出牌。
+优先比较本回合能否结束战斗和能否存活，再比较净掉血、击杀数、敌方剩余生命、净回复及能力准备等。每种首步最多保留一个后续，最多展示三个方案。可随时结束回合，敌人全灭后停止出牌。
 
-预计掉血使用存活敌人的可见攻击总量减去格挡，最低为 0。致命时显示未被格挡的伤害总量，战后回血不计入。每次搜索最多 20,000 个节点或约 300 毫秒，先达到的限制生效。「已穷举」只适用于当前规则范围。受限时显示「当前最佳」。本版本不计算胜率。
+净掉血计入自损、回血、格挡、持续伤害和可见敌方攻击，不含战后回血。致命伤害可超过当前生命。抽牌、随机目标、发掘等需要新信息时，窗口标记「结算后重算」，不会猜测新牌或后续战损。单回合搜索最多 20,000 个节点或约 300 毫秒，先达到的限制生效。「已穷举」只适用于当前规则内且无待结算分支的局面。受限时显示「当前最佳」或「按已知效果比较」。本版本不计算胜率。
 
 战斗中出现未知手牌、遗物、状态、敌人、隐藏意图或必要字段缺失时，助手暂停推荐并说明原因。详见[规则覆盖与验证](docs/coverage.md)及[通信协议](docs/protocol.md)。
 
@@ -72,6 +78,7 @@ Windows 上的《杀戮尖塔》一代中文只读决策助手。支持铁甲战
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --demo
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\neow.json
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\strength.json
+.\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\uppercut_v64.json
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\build_mix.json --lock exhaust
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --analyze examples\card_reward_v69.json --prefer strength
 .\.venv\Scripts\python.exe -X utf8 -m spirepilot --list
@@ -93,6 +100,6 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\package.ps1
 .\.venv\Scripts\python.exe -X utf8 -m pytest -q --cov=spirepilot --cov-report=term-missing
 ```
 
-其他 Steam 库路径可在运行 `collector\build.ps1` 和 `collector\install.ps1` 时传入 `-SteamApps 'E:\SteamLibrary\steamapps'`。集成测试读取环境变量 `STEAMAPPS`。测试前请关闭助手和游戏，避免互相干扰。缺少本机 JAR、JDK 或打包目录时，对应的集成测试会跳过。
+其他 Steam 库路径可在运行 `collector\build.ps1` 和 `collector\install.ps1` 时传入 `-SteamApps 'E:\SteamLibrary\steamapps'`。集成测试读取环境变量 `STEAMAPPS`。Java 探针与打包版集成测试通过临时本机端口通信，默认游戏端口仍为 47321。安装脚本测试在临时目录运行，若系统检测到游戏窗口，安装保护可能阻止测试。缺少本机 JAR、JDK 或打包目录时，对应的集成测试会跳过。
 
 测试使用 Qt 离屏窗口和临时 SQLite。Java 测试核对本机游戏字段和鲸鱼奖励枚举，另用固定局面验证传输、推荐和回放链路。各场景的实机证据和待复查项见[联调记录](docs/playtest.md)。

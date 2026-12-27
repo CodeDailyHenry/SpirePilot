@@ -1,0 +1,15 @@
+{
+  "run": "example", "character": "IRONCLAD", "act": 1, "floor": 2, "turn": 1, "ascension": 7,
+  "player": {"hp": 79, "max_hp": 88, "energy": 3, "block": 0, "powers": {}},
+  "relics": [{"id": "Burning Blood", "counter": -1}],
+  "hand": [
+    {"id": "Defend_R", "upgrades": 0, "cost": 1},
+    {"id": "Strike_R", "upgrades": 0, "cost": 1},
+    {"id": "Defend_R", "upgrades": 0, "cost": 1},
+    {"id": "Strike_R", "upgrades": 0, "cost": 1},
+    {"id": "Uppercut", "upgrades": 0, "cost": 2, "base_damage": 13}
+  ],
+  "enemies": [
+    {"id": "Cultist", "name": "邪教徒", "hp": 51, "block": 0, "intent": "BUFF", "damage": 0, "hits": 0, "powers": {}}
+  ]
+}

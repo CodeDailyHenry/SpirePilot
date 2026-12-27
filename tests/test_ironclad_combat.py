@@ -1,0 +1,371 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from spirepilot.combat import Action, apply, finish, legal, search
+from spirepilot.ironclad import RULES
+from spirepilot.model import CARDS, Unsupported, parse_state
+from spirepilot.presentation import summary, outcome
+
+
+def hand(raw, *ids, level=0, powers=None, energy=3):
+    raw["player"].update(powers=powers or {}, energy=energy)
+    raw["hand"] = [
+        dict(id=cid, cost=-1 if cid == "Whirlwind" else 1, upgrades=level)
+        for cid in ids
+    ]
+    return parse_state(raw)
+
+
+def test_uppercut_screenshot():
+    raw = json.loads(
+        (Path(__file__).parents[1] / "examples/uppercut_v64.json").read_text(
+            encoding="utf8"
+        )
+    )
+    result = search(parse_state(raw))
+    assert result.complete
+    assert [s.action.slot for s in result.best.steps] == [5, 2]
+    assert [s.damage for s in result.best.steps] == [13, 9]
+    assert (result.best.outcome.loss, result.best.outcome.remaining) == (0, 29)
+
+
+@pytest.mark.parametrize("level", [0, 1])
+@pytest.mark.parametrize("cid", sorted(RULES))
+def test_every_red_card_has_a_combat_transition(sample, cid, level):
+    sample.update(strike_count=2, draw_count=8, discard_count=2, exhume_count=1)
+    state = hand(sample, cid, "Strike_R", level=level)
+    action = next(a for a in legal(state) if a.slot == 1)
+    step = apply(state, action)
+    assert step.played.name.startswith(RULES[cid].name)
+    assert step.played.events, cid
+    assert step.state != state and 0 <= step.state.energy <= 99
+    assert state.hand[0].id == cid
+    assert search(state).best is not None
+
+
+def test_uppercut_artifact_weak_then_vulnerable(sample):
+    sample["enemies"][0].update(damage=7, hits=3, powers={"Artifact": 1})
+    state = hand(sample, "Uppercut", level=1)
+    e = apply(state, Action(1, 1)).state.enemies[0]
+    assert (e.artifact, e.weak, e.vulnerable, e.incoming) == (0, 0, 2, 21)
+    sample["enemies"][0]["powers"] = {}
+    e = apply(parse_state(sample), Action(1, 1)).state.enemies[0]
+    assert (e.weak, e.vulnerable, e.incoming) == (2, 2, 15)
+
+
+def test_unknown_combat_still_stops(sample):
+    assert set(RULES) == {k for k, v in CARDS.items() if not v.get("unplayable")}
+    with pytest.raises(Unsupported, match="手牌"):
+        hand(sample, "ModdedCard")
+
+
+def test_hidden_draw_is_not_a_predicted_card(sample):
+    state = hand(sample, "Shrug It Off", "Strike_R")
+    step = apply(state, Action(1))
+    assert step.state.block == 8 and step.state.pending
+    assert not list(legal(step.state))
+    result = search(state)
+    assert "重算" in summary(result)
+    assert "穷举" not in summary(result)
+    assert "重算" in outcome(result.best)
+
+
+def test_two_and_three_stage_debuffs(sample):
+    sample["enemies"][0].update(damage=9, hits=2)
+    state = hand(sample, "Shockwave", "Disarm", "Clothesline")
+    a = apply(state, Action(1)).state
+    assert (a.enemies[0].incoming, a.enemies[0].vulnerable) == (12, 3)
+    b = apply(a, Action(2, 1)).state
+    assert b.enemies[0].incoming == 10
+    c = apply(b, Action(3, 1))
+    assert c.damage == 18 and c.state.enemies[0].incoming == 10
+
+
+def test_intent_rounding_uses_optional_base_never_double_applies(sample):
+    sample["enemies"][0].update(damage=6, hits=2, powers={"Weakened": 1})
+    state = hand(sample, "Disarm")
+    assert apply(state, Action(1, 1)).state.pending
+    sample["enemies"][0]["attack_base"] = 9
+    step = apply(parse_state(sample), Action(1, 1))
+    assert not step.state.pending and step.state.enemies[0].incoming == 10
+    sample["enemies"][0]["attack_base"] = 7
+    with pytest.raises(Unsupported):
+        parse_state(sample)
+
+
+def test_spot_clash_and_no_draw(sample):
+    state = hand(sample, "Clash", "Spot Weakness", "Dropkick", powers={"No Draw": -1})
+    assert Action(1, 1) not in legal(state)
+    a = apply(state, Action(2, 1)).state
+    assert a.strength == 3 and apply(a, Action(1, 1)).damage == 17
+    sample["enemies"][0].update(
+        damage=0, hits=0, intent="BUFF", powers={"Vulnerable": 1}
+    )
+    b = apply(parse_state(sample), Action(2, 1)).state
+    assert b.strength == 0
+    c = apply(b, Action(3, 1)).state
+    assert c.energy == 2 and not c.pending
+
+
+def test_one_target_and_random_boomerang(sample, targets):
+    state = hand(sample, "Sword Boomerang", powers={"Strength": 2}, level=1)
+    assert apply(state, Action(1)).damage == 20
+    raw = hand(targets, "Sword Boomerang")
+    step = apply(raw, Action(1))
+    assert step.state.pending and step.state.enemies == raw.enemies
+    assert not search(raw).complete
+
+
+def test_double_tap_debuff_and_block(sample):
+    state = hand(sample, "Double Tap", "Uppercut", "Iron Wave", level=1)
+    a = apply(state, Action(1)).state
+    b = apply(a, Action(2, 1))
+    assert b.damage == 32 and b.state.enemies[0].vulnerable == 4
+    c = apply(b.state, Action(3, 1))
+    assert (c.state.block, c.damage) == (14, 20)
+
+
+def test_armor_costs_and_hand_choices(sample):
+    state = hand(sample, "Armaments", "Body Slam", "Defend_R", energy=1)
+    assert {a.choice for a in legal(state) if a.slot == 1} == {2, 3}
+    a = apply(state, Action(1, choice=2))
+    assert a.state.block == 5
+    b = apply(a.state, Action(2, 1))
+    assert b.played.cost == 0 and b.damage == 5
+    assert state.hand[1].cost == 1
+    state = hand(sample, "Armaments", "Body Slam", "Entrench", energy=2)
+    sample["hand"][0]["upgrades"] = 1
+    sample["hand"][2]["cost"] = 2
+    a = apply(parse_state(sample), Action(1)).state
+    assert [c.cost for c in a.hand] == [0, 1]
+    assert apply(a, Action(3)).state.block == 10
+
+
+def test_exhaust_control_and_sentinel(sample):
+    state = hand(
+        sample, "True Grit", "Sentinel", "Wound", powers={"Feel No Pain": 3}, level=1
+    )
+    a = apply(state, Action(1, choice=2)).state
+    assert (a.energy, a.block) == (5, 12)
+    state = hand(sample, "True Grit", "Sentinel", "Wound")
+    assert apply(state, Action(1)).state.pending
+    state = hand(
+        sample,
+        "Second Wind",
+        "Wound",
+        "Defend_R",
+        "Strike_R",
+        powers={"Feel No Pain": 3},
+    )
+    step = apply(state, Action(1))
+    assert step.state.block == 16 and [c.id for c in step.state.hand] == ["Strike_R"]
+
+
+def test_corruption_and_dark_embrace(sample):
+    state = hand(
+        sample,
+        "Corruption",
+        "Sentinel",
+        "Defend_R",
+        energy=1,
+        powers={"Feel No Pain": 4},
+    )
+    a = apply(state, Action(1)).state
+    b = apply(a, Action(2))
+    assert (b.played.cost, b.state.energy, b.state.block) == (0, 2, 9)
+    sample["player"]["powers"].update({"Corruption": -1, "Dark Embrace": 1})
+    sample["hand"][1]["cost"] = -9
+    b = apply(parse_state(sample), Action(2))
+    assert b.state.pending and b.state.energy == 3
+
+
+def test_self_loss_strength_and_healing(sample):
+    state = hand(
+        sample, "Bloodletting", "Blood for Blood", "Reaper", powers={"Rupture": 2}
+    )
+    a = apply(state, Action(1)).state
+    assert (a.energy, a.strength, a.hp) == (4, 2, 42)
+    b = apply(a, Action(2, 1))
+    assert (b.played.cost, b.damage) == (0, 20)
+    c = apply(b.state, Action(3))
+    assert c.state.hp == 48 and finish(c.state).loss == 25
+    sample["player"]["hp"] = 2
+    state = hand(sample, "Hemokinesis")
+    assert not search(state).best.steps
+    assert apply(state, Action(1, 1)).state.hp == 0
+
+
+def test_reaper_and_feed_no_overheal_or_overkill(targets):
+    state = hand(targets, "Reaper", powers={"Strength": 5})
+    a = apply(state, Action(1)).state
+    assert a.hp == 22
+    targets["player"]["hp"] = 78
+    assert apply(parse_state(targets), Action(1)).state.hp == 80
+    state = hand(targets, "Feed")
+    step = apply(state, Action(1, 2))
+    assert step.state.hp == 81 and step.state.max_hp == 83
+
+
+def test_rampage_searing_perfected(sample):
+    state = hand(sample, "Rampage", "Searing Blow", "Perfected Strike")
+    assert apply(state, Action(3, 1)).state.pending
+    sample.update(strike_count=7)
+    sample["hand"][0].update(base_damage=18)
+    sample["hand"][1].update(upgrades=3, base_damage=27)
+    state = parse_state(sample)
+    assert [apply(state, Action(i, 1)).damage for i in range(1, 4)] == [18, 27, 20]
+    sample["hand"][1]["base_damage"] = 12
+    with pytest.raises(Unsupported):
+        parse_state(sample)
+
+
+def test_flame_barrier_reflects_before_further_hits(sample):
+    sample["enemies"][0].update(hp=8, hits=3, damage=7)
+    state = hand(sample, "Flame Barrier")
+    end = finish(apply(state, Action(1)).state)
+    assert end.incoming == 14 and end.loss == 2 and end.won and end.ended
+    assert "结束回合" in outcome(search(state).best)
+
+
+def test_combust_and_metallicize_are_end_only(sample):
+    sample["enemies"][0].update(hp=5)
+    state = hand(sample, "Combust", "Metallicize")
+    a = apply(state, Action(1))
+    assert a.state.hp == state.hp and a.state.enemies == state.enemies
+    assert finish(a.state).loss == 1 and finish(a.state).won
+    sample["enemies"][0]["hp"] = 50
+    state = hand(sample, "Burn", powers={"Combust": 12, "Metallicize": 3})
+    assert finish(state).loss == 29 and finish(state).remaining == 38
+    sample["player"]["powers"]["Combust"] = 35
+    with pytest.raises(Unsupported):
+        parse_state(sample)
+    sample["player"]["combust_cost"] = 5
+    assert finish(parse_state(sample)).loss == 32
+
+
+def test_burn_group_and_card_counts(sample):
+    sample.update(strike_count=3, exhume_count=0)
+    state = hand(
+        sample,
+        "Fiend Fire",
+        "Strike_R",
+        "True Grit",
+        "Wound",
+        powers={"Feel No Pain": 3},
+    )
+    step = apply(state, Action(1, 1))
+    assert (step.damage, step.state.block, step.state.strike_count) == (21, 12, 2)
+    assert step.state.exhume_count == 4
+    state = hand(sample, "Sever Soul", "Pummel", "Defend_R", "Defend_R")
+    after = apply(state, Action(1, 1)).state
+    assert len(after.hand) == 1 and after.hand[0].id == "Pummel"
+
+
+def test_rage_juggernaut_and_berserk(sample):
+    state = hand(sample, "Berserk", "Strike_R", powers={"Rage": 3, "Juggernaut": 5})
+    step = apply(state, Action(1))
+    assert step.state.enemies[0].incoming == 42
+    step = apply(step.state, Action(2, 1))
+    assert step.state.block == 3 and step.state.enemies[0].hp == 69
+
+
+def test_draw_and_card_generation_boundaries(sample):
+    for cid in (
+        "Havoc",
+        "Warcry",
+        "Infernal Blade",
+        "Battle Trance",
+        "Exhume",
+        "Offering",
+        "Burning Pact",
+    ):
+        state = hand(sample, cid, "Strike_R")
+        after = apply(state, Action(1)).state
+        assert after.pending and not list(legal(after)), cid
+    sample.update(draw_count=0, discard_count=0, exhume_count=0)
+    for cid in ("Havoc", "Battle Trance", "Exhume"):
+        assert not apply(hand(sample, cid), Action(1)).state.pending
+
+
+def test_valid_status_flags_and_end_exhaust(sample):
+    state = hand(
+        sample,
+        "Dazed",
+        "Ghostly Armor",
+        powers={"Barricade": -1, "No Draw": -1, "Feel No Pain": 3},
+    )
+    assert finish(state).block == 6 and state.block == 0
+    with pytest.raises(Unsupported):
+        hand(sample, "True Grit", powers={"Unrecognized": 1})
+    with pytest.raises(Unsupported):
+        hand(sample, "True Grit", powers={"Feel No Pain": 0})
+
+
+def test_combust_is_not_a_way_to_avoid_lethal_damage(sample):
+    sample["player"]["hp"] = 1
+    result = search(hand(sample, "Combust"))
+    assert result.baseline.lethal and not result.best.steps
+
+
+def test_copy_restrictions_overflow_and_queued_draw(sample):
+    sample.update(discard_count=0, strike_count=1)
+    state = hand(
+        sample,
+        "Dual Wield",
+        "Defend_R",
+        "Strike_R",
+        "Barricade",
+        *["Wound"] * 6,
+        level=1,
+    )
+    assert {a.choice for a in legal(state) if a.slot == 1} == {3, 4}
+    a = apply(state, Action(1, choice=3)).state
+    # Both the overflow copy and Dual Wield itself enter the discard pile.
+    assert len(a.hand) == 10 and a.discard_count == 2 and a.strike_count == 3
+    assert not a.pending
+    state = hand(sample, "Dual Wield", "Defend_R")
+    assert not apply(state, Action(1)).state.pending
+    state = hand(sample, "Headbutt", "Strike_R")
+    assert not apply(state, Action(1, 1)).state.pending
+    assert apply(apply(state, Action(2, 1)).state, Action(1, 1)).state.pending
+
+
+def test_dual_wield_can_finish_with_a_copy(sample):
+    sample["enemies"][0]["hp"] = 12
+    result = search(hand(sample, "Dual Wield", "Strike_R"))
+    assert result.best.outcome.won
+    assert [s.name for s in result.best.steps] == ["双持", "打击", "打击"]
+    assert result.best.steps[2].action.slot > 10
+
+
+def test_upgrades_only_and_last_life_cost(sample):
+    sample["player"]["hp"] = 3
+    hand(sample, "Armaments", "Wound", "Bloodletting", "Strike_R")
+    sample["hand"][-1]["upgrades"] = 1
+    state = parse_state(sample)
+    assert apply(state, Action(1)).state.hand[1].level == 1
+    assert not apply(state, Action(3)).state.hp
+
+
+def test_iron_wave_juggernaut_uses_remaining_target(targets):
+    targets["enemies"][0]["hp"] = 4
+    state = hand(targets, "Iron Wave", powers={"Juggernaut": 5})
+    step = apply(state, Action(1, 1))
+    assert step.damage == 5 and not step.state.pending
+    assert step.state.enemies[1].hp == state.enemies[1].hp - 5
+
+
+def test_multiple_enemy_juggernaut_is_not_deterministic(targets):
+    state = hand(targets, "Defend_R", powers={"Juggernaut": 7})
+    a = apply(state, Action(1)).state
+    assert a.enemies == state.enemies and a.block == 5 and a.pending
+    assert not search(state).complete
+
+
+def test_double_tap_does_not_guess_next_target_or_hand(targets):
+    state = hand(targets, "Bash", powers={"Double Tap": 1})
+    assert apply(state, Action(1, 2)).state.pending
+    state = hand(targets, "Pommel Strike", powers={"Double Tap": 1})
+    assert apply(state, Action(1, 1)).state.pending

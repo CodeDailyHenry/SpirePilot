@@ -32,8 +32,9 @@ def reward(deck, offers):
 
 def test_coverage_is_independent_of_battle_rules():
     assert len(RULES) == 75
-    assert len([r for r in CARDS.values() if not r.get("unplayable")]) == 19
-    assert not {"Combust", "Flame Barrier"} & CARDS.keys()
+    assert {k for k, v in CARDS.items() if not v.get("unplayable")} == set(RULES)
+    assert CARDS["Combust"]["buff"] == [5, 7]
+    assert CARDS["Flame Barrier"]["block"] == [12, 16]
 
 
 @pytest.mark.parametrize("cid", sorted(RULES))

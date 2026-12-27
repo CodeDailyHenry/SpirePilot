@@ -54,15 +54,22 @@ def java_probe(tmp_path_factory):
     ]
 
 
-@pytest.fixture(scope="session")
-def probe_command(java_probe):
+@pytest.fixture
+def probe_address():
     from spirepilot.sync import ADDRESS
 
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        try:
-            sock.bind(ADDRESS)
-        except OSError:
-            pytest.skip(
-                "Close the live desktop before running loopback integration tests"
-            )
-    return [*java_probe, EXAMPLES / "strength.json"]
+        sock.bind((ADDRESS[0], 0))
+        address = sock.getsockname()
+        assert address != ADDRESS
+        return address
+
+
+@pytest.fixture
+def probe_command(java_probe, probe_address):
+    return [
+        java_probe[0],
+        f"-Dspirepilot.probePort={probe_address[1]}",
+        *java_probe[1:],
+        EXAMPLES / "strength.json",
+    ]

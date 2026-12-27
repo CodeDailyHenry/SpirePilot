@@ -10,7 +10,7 @@ from .combat import search
 from .model import parse_state
 from .planning import TITLES, decide, historical
 from .presentation import line, outcome, reason, summary
-from .sync import History
+from .sync import ADDRESS, History
 
 DEFAULT_DB = (
     Path(os.getenv("LOCALAPPDATA", Path.home())) / "SpirePilot" / "history.sqlite3"
@@ -34,7 +34,16 @@ def analyze(raw, strategy=Strategy()):
         return
     result = search(parse_state(raw))
     for i, candidate in enumerate(result.candidates, 1):
-        print(f"{i}. {line(candidate)}  ·  {outcome(candidate)}")
+        title = (
+            "直接结束的基准"
+            if not candidate.steps and result.conditional
+            else line(candidate)
+        )
+        print(f"{i}. {title}  ·  {outcome(candidate)}")
+    for event in result.best.steps:
+        slot = event.action.slot
+        source = f"手牌 {slot}" if slot <= 10 else "新生成的牌"
+        print(f"{source}  {event.name}  ·  " + "，".join(event.events))
     print(reason(result))
     print(summary(result))
 
@@ -42,6 +51,9 @@ def analyze(raw, strategy=Strategy()):
 def main():
     parser = argparse.ArgumentParser(description="SpirePilot 只读决策助手")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="本地回放数据库")
+    parser.add_argument(
+        "--port", type=int, default=ADDRESS[1], help="本机 UDP 监听端口，默认 47321"
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="打开示例窗口")
     mode.add_argument("--analyze", type=Path, help="在终端分析 JSON 局面")
@@ -51,6 +63,8 @@ def main():
     policy.add_argument("--prefer", choices=FOCUSES, help="分析时偏好流派")
     policy.add_argument("--lock", choices=FOCUSES, help="分析时锁定流派")
     args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("无效的本机端口")
     strategy = Strategy()
     if args.prefer or args.lock:
         if args.analyze is None and args.replay is None:
@@ -81,7 +95,7 @@ def main():
 
             app = QApplication([])
             app.setStyle("Fusion")
-            ui = Window(history)
+            ui = Window(history, (ADDRESS[0], args.port))
             if args.demo:
                 ui.modes[1].click()
             ui.show()

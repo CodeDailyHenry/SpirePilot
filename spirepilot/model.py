@@ -92,6 +92,7 @@ class Card:
     id: str
     cost: int
     upgrades: int
+    rampage: int = 0
 
     @property
     def rule(self):
@@ -99,7 +100,31 @@ class Card:
 
     @property
     def name(self):
-        return self.rule["name"] + "+" * self.upgrades
+        suffix = (
+            f"+{self.upgrades}"
+            if self.id == "Searing Blow" and self.upgrades
+            else "+" * self.upgrades
+        )
+        return self.rule["name"] + suffix
+
+    @property
+    def kind(self):
+        rule = self.rule
+        if rule.get("unplayable"):
+            return "other"
+        if "damage" in rule or rule.get("use_block"):
+            return "attack"
+        return "power" if rule.get("power") else "skill"
+
+    @property
+    def level(self):
+        return min(self.upgrades, 1)
+
+    @property
+    def base_damage(self):
+        if self.id == "Searing Blow":
+            return 12 + self.upgrades * (self.upgrades + 7) // 2
+        return self.rule["damage"][self.level] + self.rampage
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +136,11 @@ class Enemy:
     vulnerable: int
     curl: int
     artifact: int = 0
+    hits: int = 0
+    weak: int = 0
+    # Raw per-hit damage after Strength, before Weak and Vulnerable.
+    attack: int = 0
+    ambiguous: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +154,20 @@ class State:
     frail: bool
     hand: tuple[Card, ...]
     enemies: tuple[Enemy, ...]
+    max_hp: int
+    initial_hp: int
+    vulnerable: bool
+    buffs: tuple[tuple[str, int], ...]
+    strike_count: int | None
+    draw_count: int | None
+    discard_count: int | None
+    exhume_count: int | None
+    pending: tuple[str, ...] = ()
+    setup: int = 0
+
+
+def intent_damage(base, weak, vulnerable):
+    return max(0, base) * (3 if weak else 4) * (3 if vulnerable else 2) // 8
 
 
 def _number(obj, key, low=0, high=9999):
@@ -156,11 +200,14 @@ def _powers(obj, allowed):
     for key in values:
         if key not in allowed:
             raise Unsupported(f"暂未支持状态 · {key}")
-        _number(values, key, -999 if key in {"Strength", "Dexterity"} else 0)
+        low = -999 if key in {"Strength", "Dexterity"} else 0
+        if key in {"Barricade", "Corruption", "No Draw"}:
+            low = -1
+        _number(values, key, low)
     return values
 
 
-def _enemy(obj):
+def _enemy(obj, vulnerable):
     kind = _text(obj, "id")
     if kind not in ENEMIES:
         raise Unsupported(f"暂未支持敌人 · {kind}")
@@ -184,7 +231,20 @@ def _enemy(obj):
             raise Unsupported("缺少攻击次数")
     elif intent not in PASSIVE or hits or damage:
         raise Unsupported(f"无法确定意图 · {intent}")
-    # Effective displayed damage already includes Weak, Strength and player Vulnerable.
+    # Preserve the displayed value exactly. Inverting rounded Weak damage may
+    # yield two possibilities, so flag subsequent changes to that intent.
+    weak = powers.get("Weakened", 0)
+    mult = (3 if weak else 4) * (3 if vulnerable else 2)
+    base = (damage * 8 + mult - 1) // mult
+    ambiguous = (
+        intent_damage(base, weak, vulnerable) != damage
+        or intent_damage(base + 1, weak, vulnerable) == damage
+    )
+    if "attack_base" in obj:
+        base = _number(obj, "attack_base")
+        if intent_damage(base, weak, vulnerable) != damage:
+            raise Unsupported("攻击基础值与面板不符")
+        ambiguous = False
     return Enemy(
         _text(obj, "name"),
         _number(obj, "hp", 1),
@@ -193,6 +253,10 @@ def _enemy(obj):
         powers.get("Vulnerable", 0),
         powers.get("Curl Up", 0),
         powers.get("Artifact", 0),
+        hits,
+        weak,
+        base,
+        ambiguous,
     )
 
 
@@ -205,9 +269,32 @@ def _parse(obj):
     _number(obj, "ascension", 0, 20)
     player = obj["player"]
     hp = _number(player, "hp", 1, _number(player, "max_hp", 1))
+    base_powers = {"Strength", "Dexterity", "Frail", "Weakened", "Vulnerable", "Flex"}
     powers = _powers(
-        player, {"Strength", "Dexterity", "Frail", "Weakened", "Vulnerable", "Flex"}
+        player,
+        base_powers
+        | {"No Draw"}
+        | {cid for cid, rule in CARDS.items() if "buff" in rule},
     )
+    buffs = {}
+    for key, amount in powers.items():
+        if key not in base_powers:
+            if not amount:
+                raise Unsupported(f"状态层数异常 · {key}")
+            buffs[key] = max(1, amount)
+    if "Combust" in powers:
+        total = powers["Combust"]
+        # Each active copy deals 5 or 7. Never assume one life for a stack.
+        costs = [
+            n
+            for n in range((total + 6) // 7, total // 5 + 1)
+            if (total - 5 * n) % 2 == 0
+        ]
+        if "combust_cost" in player:
+            costs = [n for n in costs if n == _number(player, "combust_cost", 1)]
+        if len(costs) != 1:
+            raise Unsupported("无法确定自燃的生命代价")
+        buffs["combust_cost"] = costs[0]
     for relic in _items(obj, "relics", 128):
         rid = _text(relic, "id")
         if rid not in RELICS:
@@ -220,18 +307,38 @@ def _parse(obj):
             raise Unsupported(f"暂未支持手牌 · {item.get('name') or cid}")
         if CARDS[cid].get("x_cost"):
             cost = _number(item, "cost", -1, -1)
+        elif (
+            "Corruption" in buffs
+            and type(item["cost"]) is int
+            and item["cost"] == -9
+            and Card(slot, cid, 0, 0).kind == "skill"
+        ):
+            cost = 0
         else:
             cost = _number(item, "cost", -2 if CARDS[cid].get("unplayable") else 0, 999)
-        level = _number(item, "upgrades", 0, 1)
+        level = _number(item, "upgrades", 0, 100 if cid == "Searing Blow" else 1)
+        rampage = (
+            _number(item, "base_damage", 8) - 8
+            if cid == "Rampage" and "base_damage" in item
+            else 0
+        )
+        card = Card(slot, cid, cost, level, rampage)
         for stat in ("damage", "block"):
             field = "base_" + stat
             if field in item and stat in CARDS[cid]:
-                if _number(item, field, -999) != CARDS[cid][stat][level]:
+                expected = (
+                    card.base_damage
+                    if stat == "damage"
+                    else card.rule[stat][card.level]
+                )
+                if _number(item, field, -999) != expected:
                     raise Unsupported(f"基础属性不符 · {CARDS[cid]['name']} · {field}")
-        hand.append(Card(slot, cid, cost, level))
-    enemies = tuple(_enemy(e) for e in _items(obj, "enemies", 5))
+        hand.append(card)
+    vulnerable = bool(powers.get("Vulnerable"))
+    enemies = tuple(_enemy(e, vulnerable) for e in _items(obj, "enemies", 5))
     if not enemies:
         raise Unsupported("没有存活敌人")
+    strikes = sum(1 for c in hand if c.rule.get("strike"))
     return State(
         hp,
         _number(player, "energy", 0, 99),
@@ -242,6 +349,14 @@ def _parse(obj):
         bool(powers.get("Frail")),
         tuple(hand),
         enemies,
+        player["max_hp"],
+        hp,
+        vulnerable,
+        tuple(sorted(buffs.items())),
+        _number(obj, "strike_count", strikes) if "strike_count" in obj else None,
+        _number(obj, "draw_count") if "draw_count" in obj else None,
+        _number(obj, "discard_count") if "discard_count" in obj else None,
+        _number(obj, "exhume_count") if "exhume_count" in obj else None,
     )
 
 

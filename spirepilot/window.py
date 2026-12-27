@@ -34,6 +34,7 @@ EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 SCENES = [
     ("力量翻倍  ·  单体斩杀", "strength.json"),
     ("双目标  ·  残血防守", "targets.json"),
+    ("上勾拳  ·  第 2 层 v64", "uppercut_v64.json"),
     ("鲸鱼开局  ·  四选一", "neow.json"),
     ("地图选路  ·  低血量分岔", "map.json"),
     ("卡牌奖励  ·  补充群攻", "card_reward.json"),

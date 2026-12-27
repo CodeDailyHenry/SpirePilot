@@ -27,6 +27,7 @@ public final class Probe {
             {"ui.campfire.AbstractCampfireOption", "label"},
             {"shop.ShopScreen", "relics", "potions"},
             {"monsters.AbstractMonster", "isMultiDmg", "intentMultiAmt"},
+            {"powers.CombustPower", "hpLoss"},
         };
         for (String[] entry : fields) {
             Class<?> cls = gameClass(entry[0]);
@@ -59,7 +60,9 @@ public final class Probe {
         }
         String json = new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8);
         JsonObject state = new JsonParser().parse(json).getAsJsonObject();
-        Publisher sender = new Publisher();
+        int port = Integer.parseInt(System.getProperty("spirepilot.probePort"));
+        if (port == 47321 || port < 1 || port > 65535) throw new AssertionError("Unsafe test port");
+        Publisher sender = new Publisher(port);
         for (String phase : new String[] {"ready", "ready", "busy", "ready"}) {
             sender.publish(phase, phase.equals("ready") ? state : null, System.currentTimeMillis());
             Thread.sleep(500);
