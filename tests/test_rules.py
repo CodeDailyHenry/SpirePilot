@@ -1,0 +1,76 @@
+import pytest
+
+from spirepilot.combat import Action, apply, finish, search
+from spirepilot.model import Unsupported, parse_state
+
+
+@pytest.mark.parametrize(
+    "cid,normal,upgraded",
+    [
+        ("Strike_R", 6, 9),
+        ("Bash", 8, 10),
+        ("Iron Wave", 5, 7),
+        ("Twin Strike", 10, 14),
+        ("Anger", 6, 8),
+        ("Carnage", 20, 28),
+        ("Bludgeon", 32, 42),
+        ("Body Slam", 11, 11),
+    ],
+)
+def test_attack_levels(sample, cid, normal, upgraded):
+    sample["player"].update(powers={}, block=11)
+    for level, expected in enumerate([normal, upgraded]):
+        sample["hand"] = [dict(id=cid, cost=0, upgrades=level)]
+        step = apply(parse_state(sample), Action(1, 1))
+        assert step.damage == expected
+
+
+def test_displayed_intent_is_final_and_multi_hit(sample):
+    sample["player"]["powers"] = {"Vulnerable": 1}
+    sample["enemies"][0].update(damage=4, hits=3, powers={"Strength": 5, "Weakened": 2})
+    assert finish(parse_state(sample)).loss == 12
+
+
+def test_frail_and_weak_rounding(sample):
+    sample["player"]["powers"] = {"Frail": 1, "Dexterity": 1, "Weakened": 1}
+    sample["enemies"][0]["powers"] = {"Vulnerable": 1}
+    sample["hand"] = [dict(id="Iron Wave", cost=1, upgrades=1)]
+    step = apply(parse_state(sample), Action(1, 1))
+    assert (step.damage, step.state.block) == (7, 6)
+
+
+def test_cleave_and_strength(targets):
+    targets["hand"] = [
+        dict(id="Inflame", cost=1, upgrades=1),
+        dict(id="Cleave", cost=1, upgrades=1),
+    ]
+    result = search(parse_state(targets))
+    assert result.best.outcome.won
+    assert result.best.steps[-1].target_name == "全体敌人"
+
+
+def test_no_attack_passive_and_unplayable_cards(sample):
+    sample["enemies"][0].update(intent="BUFF", hits=0, damage=0)
+    sample["hand"] = [
+        dict(id=cid, cost=-2, upgrades=0) for cid in ("Wound", "AscendersBane", "Dazed")
+    ]
+    result = search(parse_state(sample))
+    assert not result.best.steps
+    assert result.best.outcome.loss == 0
+
+
+def test_real_card_attribute_drift_pauses(sample):
+    sample["hand"][2].update(base_damage=13)
+    with pytest.raises(Unsupported, match="基础属性"):
+        parse_state(sample)
+
+
+def test_duplicate_ids_distinct_costs(sample):
+    sample["hand"] = [dict(id="Strike_R", cost=i, upgrades=0) for i in (2, 0)]
+    sample["player"]["energy"] = 1
+    assert search(parse_state(sample)).best.steps[0].action.slot == 2
+
+
+def test_early_stop(sample):
+    result = search(parse_state(sample), cancelled=lambda: True)
+    assert not result.complete and result.nodes == 0

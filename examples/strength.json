@@ -1,0 +1,16 @@
+{
+  "run": "demo-strength",
+  "character": "IRONCLAD", "act": 1, "floor": 6, "turn": 3, "ascension": 6,
+  "player": {"hp": 45, "max_hp": 72, "energy": 3, "block": 0, "powers": {"Strength": 5}},
+  "relics": [{"id": "Burning Blood", "counter": -1}],
+  "hand": [
+    {"id": "Flex", "upgrades": 0, "cost": 0},
+    {"id": "Limit Break", "upgrades": 1, "cost": 1},
+    {"id": "Heavy Blade", "upgrades": 1, "cost": 2},
+    {"id": "Defend_R", "upgrades": 0, "cost": 1},
+    {"id": "Defend_R", "upgrades": 0, "cost": 1}
+  ],
+  "enemies": [
+    {"id": "JawWorm", "name": "大颚虫", "hp": 80, "block": 0, "intent": "ATTACK", "damage": 28, "hits": 1, "powers": {}}
+  ]
+}

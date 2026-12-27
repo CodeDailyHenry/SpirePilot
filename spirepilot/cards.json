@@ -1,0 +1,19 @@
+{
+  "Strike_R":     {"name":"打击", "target":"one", "damage":[6,9]},
+  "Defend_R":     {"name":"防御", "block":[5,8]},
+  "Bash":         {"name":"痛击", "target":"one", "damage":[8,10], "vulnerable":[2,3]},
+  "Flex":         {"name":"活动肌肉", "strength":[2,4]},
+  "Limit Break":  {"name":"突破极限", "double":true},
+  "Heavy Blade":  {"name":"重刃", "target":"one", "damage":[14,14], "scaling":[3,5]},
+  "Iron Wave":    {"name":"铁斩波", "target":"one", "damage":[5,7], "block":[5,7]},
+  "Twin Strike":  {"name":"双重打击", "target":"one", "damage":[5,7], "hits":2},
+  "Cleave":       {"name":"顺劈斩", "target":"all", "damage":[8,11]},
+  "Bludgeon":     {"name":"重锤", "target":"one", "damage":[32,42]},
+  "Inflame":      {"name":"燃烧", "strength":[2,3]},
+  "Body Slam":    {"name":"全身撞击", "target":"one", "use_block":true},
+  "Anger":        {"name":"愤怒", "target":"one", "damage":[6,8]},
+  "Carnage":      {"name":"残杀", "target":"one", "damage":[20,28]},
+  "AscendersBane":{"name":"进阶之灾", "unplayable":true},
+  "Dazed":        {"name":"晕眩", "unplayable":true},
+  "Wound":        {"name":"伤口", "unplayable":true}
+}

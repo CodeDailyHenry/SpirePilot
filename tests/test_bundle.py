@@ -1,0 +1,48 @@
+"""Headless end-to-end check for the locally packaged Windows application."""
+
+import json
+import os
+import sqlite3
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_packaged_desktop_receives_java_snapshots(tmp_path, probe_command):
+    exe = ROOT / "dist/SpirePilot/SpirePilot.exe"
+    if not exe.is_file() or os.name != "nt":
+        pytest.skip("Build the Windows desktop bundle first")
+    db = tmp_path / "smoke.sqlite3"
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    with subprocess.Popen(
+        [exe, "--db", db],
+        cwd=tmp_path,
+        env=env,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    ) as ui:
+        try:
+            for _ in range(150):
+                if db.is_file() or ui.poll() is not None:
+                    break
+                time.sleep(0.1)
+            assert db.is_file() and ui.poll() is None
+            time.sleep(1.5)
+            subprocess.run(probe_command, check=True, timeout=15)
+            time.sleep(0.3)
+            assert ui.poll() is None
+            connection = sqlite3.connect(db)
+            rows = connection.execute(
+                "SELECT version,advice FROM frames ORDER BY id"
+            ).fetchall()
+            connection.close()
+            assert [row[0] for row in rows] == [1, 3]
+            for _, advice in rows:
+                assert json.loads(advice)["candidates"][0]["outcome"]["won"]
+        finally:
+            if ui.poll() is None:
+                ui.terminate()
+                ui.wait(timeout=5)

@@ -1,0 +1,15 @@
+{
+  "run": "demo-targets",
+  "character": "IRONCLAD", "act": 1, "floor": 2, "turn": 1, "ascension": 0,
+  "player": {"hp": 7, "max_hp": 80, "energy": 2, "block": 0, "powers": {}},
+  "relics": [{"id": "Burning Blood", "counter": -1}],
+  "hand": [
+    {"id": "Strike_R", "upgrades": 0, "cost": 1},
+    {"id": "Defend_R", "upgrades": 0, "cost": 1},
+    {"id": "Bash", "upgrades": 0, "cost": 2}
+  ],
+  "enemies": [
+    {"id": "FuzzyLouseNormal", "name": "红虱子", "hp": 12, "block": 0, "intent": "ATTACK", "damage": 5, "hits": 1, "powers": {"Curl Up": 4}},
+    {"id": "FuzzyLouseDefensive", "name": "绿虱子", "hp": 6, "block": 0, "intent": "ATTACK", "damage": 7, "hits": 1, "powers": {"Curl Up": 4}}
+  ]
+}

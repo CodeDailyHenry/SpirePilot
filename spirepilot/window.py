@@ -1,0 +1,260 @@
+"""Poll a loopback socket and publish only the current view's background result."""
+
+import json
+import socket
+import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+from threading import Event
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QComboBox,
+    QPushButton,
+    QScrollArea,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import views
+from .combat import search
+from .model import Unsupported, parse_state
+from .presentation import summary
+from .sync import ADDRESS, Feed
+from .views import box, label, row
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+SCENES = [
+    ("力量翻倍  ·  单体斩杀", "strength.json"),
+    ("双目标  ·  残血防守", "targets.json"),
+]
+
+
+class Window(QWidget):
+    def __init__(self, history, address=ADDRESS):
+        super().__init__()
+        self.history = history
+        self.feed = Feed()
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="decision")
+        self.job = None
+        self.error = ""
+        self.mode = 0
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            self.sock.bind(address)
+            self.sock.setblocking(False)
+        except OSError:
+            self.sock.close()
+            self.sock = None
+            self.feed.message = f"无法监听端口 {address[1]}，请检查助手是否已运行"
+
+        self.setObjectName("window")
+        self.setWindowTitle("SpirePilot  ·  战斗助手")
+        self.setWindowIcon(QIcon(views.emblem(48)))
+        self.setStyleSheet(
+            Path(__file__).with_name("style.qss").read_text(encoding="utf-8")
+        )
+        self.setMinimumSize(420, 430)
+        self.resize(480, min(825, self.screen().availableGeometry().height() - 42))
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 12, 16, 12)
+        root.setSpacing(11)
+        head = row(root)
+        logo = label("")
+        logo.setPixmap(views.emblem(30))
+        head.addWidget(logo)
+        head.addWidget(label("SpirePilot", "brand"))
+        head.addStretch()
+        self.status = label("", "status")
+        head.addWidget(self.status)
+        self.pin = QPushButton("置顶")
+        self.pin.setCheckable(True)
+        self.pin.toggled.connect(self.toggle_pin)
+        head.addWidget(self.pin)
+
+        tabs = box(root, "tabs", 4, 4, True)
+        self.group = QButtonGroup(self)
+        self.modes = []
+        for i, title in enumerate(("实时辅助", "示例局面", "历史回放")):
+            button = QPushButton(title)
+            button.setCheckable(True)
+            button.setObjectName("tab")
+            self.group.addButton(button, i)
+            tabs.addWidget(button, 1)
+            self.modes.append(button)
+        self.group.idClicked.connect(self.select)
+        self.modes[0].setChecked(True)
+        self.picker = QComboBox()
+        self.picker.currentIndexChanged.connect(self.refresh)
+        root.addWidget(self.picker)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        root.addWidget(self.scroll, 1)
+        views.divider(root)
+        footer = row(root)
+        footer.addWidget(label("本机只读", "muted"))
+        self.info = label("", "small", True)
+        footer.addWidget(self.info, 1)
+        opacity = QSlider(Qt.Horizontal)
+        opacity.setRange(55, 100)
+        opacity.setValue(100)
+        opacity.setToolTip("窗口透明度")
+        opacity.setFixedWidth(66)
+        opacity.valueChanged.connect(lambda v: self.setWindowOpacity(v / 100))
+        footer.addWidget(opacity)
+        self.select(0)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(30)
+
+    def toggle_pin(self, value):
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, value)
+        self.show()
+
+    def select(self, index):
+        self.mode = index
+        self.picker.blockSignals(True)
+        self.picker.clear()
+        if index == 1:
+            for title, path in SCENES:
+                self.picker.addItem(title, path)
+        elif index == 2:
+            for key, sent, version in self.history.recent():
+                stamp = datetime.fromtimestamp(sent / 1000).strftime("%m-%d  %H:%M:%S")
+                self.picker.addItem(f"#{key}    {stamp}    ·    局面 v{version}", key)
+        self.picker.setVisible(self.picker.count() > 0)
+        self.picker.blockSignals(False)
+        self.refresh()
+
+    def cancel(self):
+        if self.job:
+            stop, future, _, _ = self.job
+            stop.set()
+            future.cancel()
+            self.job = None
+
+    def refresh(self):
+        self.cancel()
+        self.scroll.verticalScrollBar().setValue(0)
+        frame = self.feed.current if self.mode == 0 else None
+        try:
+            if self.mode == 0:
+                self.status.setText(
+                    "●  等待连接" if not frame else f"●  已连接   v{frame.version}"
+                )
+                if not self.feed.accepts(frame):
+                    self.render(message=self.feed.message)
+                    return
+                raw = frame.state
+            elif self.mode == 1:
+                self.status.setText("●  离线示例")
+                path = EXAMPLES / self.picker.currentData()
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            else:
+                self.status.setText("●  回放重算")
+                if not self.picker.count():
+                    self.render(message="暂无回放，连接后自动保存稳定局面")
+                    return
+                raw = self.history.read(self.picker.currentData())[0]
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.render(message=f"无法读取局面 · {error}")
+            return
+        try:
+            state = parse_state(raw)
+        except Unsupported as error:
+            self.render(raw, message=f"暂停推荐 · {error}")
+            return
+        self.render(raw, message="正在计算本回合方案…")
+        stop = Event()
+        future = self.pool.submit(search, state, cancelled=stop.is_set)
+        self.job = stop, future, frame, raw
+
+    def tick(self):
+        now = time.time_ns() // 1_000_000
+        changed = self.feed.expire(now)
+        if self.sock:
+            for _ in range(64):
+                try:
+                    packet, _ = self.sock.recvfrom(65535)
+                except BlockingIOError:
+                    break
+                except OSError:
+                    self.sock.close()
+                    self.sock = None
+                    self.feed = Feed()
+                    self.feed.message = "监听中断，请重新启动助手"
+                    changed = True
+                    break
+                if self.feed.receive(packet, now):
+                    changed = True
+                    if self.feed.accepts(self.feed.current):
+                        try:
+                            self.history.save(self.feed.current)
+                        except (sqlite3.Error, UnicodeError):
+                            self.error = "回放写入失败"
+        if changed and self.mode == 0:
+            self.refresh()
+        if not self.job or not self.job[1].done():
+            return
+        _, future, source, raw = self.job
+        self.job = None
+        if source and not self.feed.accepts(source):
+            return
+        try:
+            result = future.result()
+        except Exception as error:
+            self.render(raw, message=f"计算已暂停 · {error}")
+            return
+        if source:
+            try:
+                self.history.record(source, result)
+            except (sqlite3.Error, UnicodeError):
+                self.error = "回放写入失败"
+        self.render(raw, result=result)
+
+    def render(self, raw=None, result=None, message=""):
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 4, 0)
+        layout.setSpacing(9)
+        self.info.setText(
+            self.error or (summary(result) if result else "仅提供建议，由你操作")
+        )
+        if raw is None:
+            views.waiting(
+                layout,
+                message,
+                self.modes[1].click,
+                self.mode != 0 or self.feed.current is not None,
+            )
+        else:
+            try:
+                views.stats(layout, raw)
+                if result:
+                    views.recommendation(layout, result)
+                else:
+                    box(layout, "warning").addWidget(label(message, "amber", True))
+                views.board(layout, raw, result)
+                if result:
+                    views.alternatives(layout, result)
+            except (KeyError, AttributeError, TypeError, ValueError):
+                # Bad frames may not even contain enough fields for read-only display.
+                self.render(message=message or "局面数据异常")
+                content.deleteLater()
+                return
+        layout.addStretch()
+        self.scroll.setWidget(content)
+
+    def closeEvent(self, event):
+        self.timer.stop()
+        self.cancel()
+        self.pool.shutdown(wait=False, cancel_futures=True)
+        if self.sock:
+            self.sock.close()
+        super().closeEvent(event)
