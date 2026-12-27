@@ -286,6 +286,8 @@ def _chest(kind, obj):
 def _proceed(kind, obj):
     if kind == "open_shop":
         return 92, "进入商店界面查看商品与删牌服务。"
+    if kind == "enter_boss":
+        return 95, "前往挑战本层首领。"
     if kind == "proceed":
         return 85, "当前房间已处理完毕，点击继续前进。"
     return None

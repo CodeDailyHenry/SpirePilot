@@ -182,6 +182,7 @@ final class BridgeClient {
                 connected.set(true);
                 connectionEpoch.incrementAndGet();
                 backoffMs = 300;
+                DebugLog.log("TCP CONNECTED port=" + port + " session=" + session);
 
                 Thread writer = new Thread(() -> writeLoop(out), "spirepilot-bridge-tx");
                 writer.setDaemon(true);
@@ -244,6 +245,11 @@ final class BridgeClient {
             int rev = msg.has("strategy_rev") ? msg.get("strategy_rev").getAsInt() : -1;
             if (id.equals(expectedDecisionId.get()) && rev == strategyRev) {
                 latestResponse.set(msg);
+                DebugLog.log("DECISION_RESP id=" + id + " status=" + str(msg, "status")
+                        + " cov=" + str(msg, "coverage"));
+            } else {
+                DebugLog.log("DECISION_DROPPED id=" + id + " expected=" + expectedDecisionId.get()
+                        + " rev=" + rev + " expectedRev=" + strategyRev);
             }
         }
     }

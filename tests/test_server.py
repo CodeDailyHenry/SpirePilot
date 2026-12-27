@@ -263,6 +263,32 @@ def test_window_enforces_single_live_source_v2_over_v1(tmp_path):
                 assert ui.feed.current is not None
                 assert ui.feed.current.session == "v2-sess"
 
+                # Action event sent over TCP v2 must persist into Window's SQLite actions table!
+                act_ack = _send_recv(
+                    sock,
+                    {
+                        "type": "action_event",
+                        "session": "v2-sess",
+                        "run": "r-v2",
+                        "version": 1,
+                        "decision_id": "combat-1",
+                        "strategy_rev": 0,
+                        "action_id": "a1",
+                        "actor": "f9",
+                        "status": "submitted",
+                        "reason": "上勾拳",
+                    },
+                )
+                assert act_ack["type"] == "action_ack"
+                for _ in range(20):
+                    ui.tick()
+                    app.processEvents()
+                    if history.recent_actions():
+                        break
+                    time.sleep(0.02)
+                assert len(history.recent_actions()) == 1
+                assert history.recent_actions()[0][9] == "f9"
+
             # After TCP v2 disconnects, auto mode falls back cleanly to v1.
             for _ in range(40):
                 ui.tick()

@@ -266,37 +266,37 @@ class _BridgeHandler(socketserver.BaseRequestHandler):
             return
 
         if mtype == "action_event":
+            record = {
+                "recorded_ms": int(
+                    msg.get("recorded_ms") or time.time_ns() // 1_000_000
+                ),
+                "session": str(msg.get("session") or self.conn.session),
+                "run": str(msg.get("run") or self.conn.run),
+                "version": int(msg.get("version") or 0),
+                "decision_id": str(msg.get("decision_id") or ""),
+                "strategy_rev": int(msg.get("strategy_rev") or 0),
+                "engine": str(msg.get("engine") or "rules"),
+                "action_id": str(msg.get("action_id") or ""),
+                "actor": str(msg.get("actor") or "unknown"),
+                "status": str(msg.get("status") or "observed"),
+                "next_version": msg.get("next_version"),
+                "reason": str(msg.get("reason") or ""),
+                "payload": (
+                    msg.get("payload") if isinstance(msg.get("payload"), dict) else None
+                ),
+            }
             if self.server.history is not None:
                 with self.server.db_lock:
                     try:
-                        self.server.history.log_action(
-                            recorded_ms=int(
-                                msg.get("recorded_ms") or time.time_ns() // 1_000_000
-                            ),
-                            session=str(msg.get("session") or self.conn.session),
-                            run=str(msg.get("run") or self.conn.run),
-                            version=int(msg.get("version") or 0),
-                            decision_id=str(msg.get("decision_id") or ""),
-                            strategy_rev=int(msg.get("strategy_rev") or 0),
-                            engine=str(msg.get("engine") or "rules"),
-                            action_id=str(msg.get("action_id") or ""),
-                            actor=str(msg.get("actor") or "unknown"),
-                            status=str(msg.get("status") or "observed"),
-                            next_version=msg.get("next_version"),
-                            reason=str(msg.get("reason") or ""),
-                            payload=(
-                                msg.get("payload")
-                                if isinstance(msg.get("payload"), dict)
-                                else None
-                            ),
-                        )
+                        self.server.history.log_action(**record)
                     except sqlite3.Error:
                         pass
+            self.server.emit({"type": "action_event", "record": record})
             self._send(
                 {
                     "type": "action_ack",
-                    "decision_id": str(msg.get("decision_id") or ""),
-                    "action_id": str(msg.get("action_id") or ""),
+                    "decision_id": record["decision_id"],
+                    "action_id": record["action_id"],
                     "status": "recorded",
                 }
             )

@@ -48,6 +48,7 @@ def java_probe(tmp_path_factory):
 
     return [
         jdk / "java.exe",
+        "-Dspirepilot.noFileLog=true",
         "-classpath",
         cp,
         "spirepilot.Probe",

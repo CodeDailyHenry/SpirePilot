@@ -76,6 +76,8 @@ public final class Probe {
             {"events.beyond.WindingHalls", "screenNum"},
             {"ui.buttons.EndTurnButton", "hb"},
             {"ui.buttons.ProceedButton", "hb", "isHidden"},
+            {"map.MapRoomNode", "animWaitTimer"},
+            {"screens.select.GridCardSelectScreen", "numCards"},
         };
         for (String[] entry : fields) {
             Class<?> cls = gameClass(entry[0]);
@@ -122,6 +124,9 @@ public final class Probe {
         gameClass("screens.select.BossRelicSelectScreen").getDeclaredMethod(
                 "relicObtainLogic", gameClass("relics.AbstractRelic"));
         gameClass("screens.select.BossRelicSelectScreen").getDeclaredMethod("relicSkipLogic");
+        gameClass("map.MapRoomNode").getDeclaredMethod("playNodeSelectedSound");
+        gameClass("screens.CardRewardScreen").getDeclaredMethod("acquireCard", gameClass("cards.AbstractCard"));
+        gameClass("screens.CardRewardScreen").getDeclaredMethod("takeReward");
         Class<?> settings = gameClass("core.Settings");
         for (String key : new String[]{"hasRubyKey", "hasEmeraldKey", "hasSapphireKey"}) {
             if (!Modifier.isPublic(settings.getField(key).getModifiers())) {
@@ -258,6 +263,19 @@ public final class Probe {
                         client, "exec-run", 2, cat2, nonExec, 0, true, "f9");
                 if (r4.allowed || !"not_executable".equals(r4.reason)) {
                     throw new AssertionError("Non-executable was not rejected: " + r4.reason);
+                }
+                // Toggle F7 dryRun off -> MUST clear dry-run lock so live validation succeeds on same decision!
+                exec.toggleDryRun();
+                if (exec.isDryRun()) throw new AssertionError("toggleDryRun did not turn off dryRun");
+                ActionExecutor.CheckResult r5 = exec.validate(catalog, resp, 0, true, false);
+                if (!r5.allowed) {
+                    throw new AssertionError("Live validation remained blocked after exiting F7: " + r5.reason);
+                }
+                // AutoDriver MUST refuse to enter fake auto-dryrun when dryRun is enabled!
+                AutoDriver dryGuard = new AutoDriver(200L);
+                dryGuard.toggleFullRun(1000L, 1, true);
+                if (dryGuard.isEnabled() || !"dry_run_active".equals(dryGuard.outcomeCategory())) {
+                    throw new AssertionError("AutoDriver entered fake auto-dryrun");
                 }
                 // Wait briefly for action_events to flush over TCP.
                 Thread.sleep(250);

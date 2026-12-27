@@ -8,12 +8,13 @@ import com.megacrit.cardcrawl.helpers.input.InputHelper;
 /**
  * F10 single-combat auto driver + F11 full-act auto driver.
  * Always reuses ActionExecutor one step at a time, NEVER queues multi-step sequences,
- * yields immediately on any manual input, disconnect, unsupported screen, death,
- * or lack-of-progress timeout, and requires explicit re-activation after stopping.
+ * distinguishes genuine unconfirmed clicks (4.5s) from long enemy turns / animations (25s),
+ * refuses fake auto-dryrun with a clear message, and yields immediately on manual input.
  */
 final class AutoDriver {
     private static final long DEFAULT_STEP_DELAY_MS = 350L;
-    private static final long STUCK_TIMEOUT_MS = 8000L;
+    private static final long BUSY_TIMEOUT_MS = 25000L;
+    private static final long IDLE_STUCK_TIMEOUT_MS = 12000L;
     private static final long UNCONFIRMED_ACTION_TIMEOUT_MS = 4500L;
 
     private final long stepDelayMs;
@@ -27,6 +28,7 @@ final class AutoDriver {
     private long lastSubmitMs = 0L;
     private int lastSeenVersion = -1;
     private boolean waitingVersionChange = false;
+    private boolean observedBusyAfterSubmit = false;
 
     AutoDriver() {
         this(resolveDelayMs());
@@ -65,8 +67,16 @@ final class AutoDriver {
     }
 
     void toggle(long nowMs, boolean inCombat) {
+        toggle(nowMs, inCombat, false);
+    }
+
+    void toggle(long nowMs, boolean inCombat, boolean isDryRun) {
         if (enabled && !fullRunMode) {
             stop("玩家手动关闭 F10 自动战斗", "human_takeover");
+            return;
+        }
+        if (isDryRun) {
+            stop("当前在 F7 演练模式（不会操作游戏），请先按 F7 关闭演练", "dry_run_active");
             return;
         }
         if (!inCombat) {
@@ -81,11 +91,21 @@ final class AutoDriver {
         lastStepMs = 0L;
         lastSubmitMs = 0L;
         waitingVersionChange = false;
+        observedBusyAfterSubmit = false;
+        DebugLog.log("AUTO START mode=F10");
     }
 
     void toggleFullRun(long nowMs, int currentAct) {
+        toggleFullRun(nowMs, currentAct, false);
+    }
+
+    void toggleFullRun(long nowMs, int currentAct, boolean isDryRun) {
         if (enabled && fullRunMode) {
             stop("玩家手动关闭 F11 整章自动流程", "human_takeover");
+            return;
+        }
+        if (isDryRun) {
+            stop("当前在 F7 演练模式（不会操作游戏），请先按 F7 关闭演练", "dry_run_active");
             return;
         }
         enabled = true;
@@ -97,6 +117,8 @@ final class AutoDriver {
         lastStepMs = 0L;
         lastSubmitMs = 0L;
         waitingVersionChange = false;
+        observedBusyAfterSubmit = false;
+        DebugLog.log("AUTO START mode=F11 act=" + currentAct);
     }
 
     void stop(String reason) {
@@ -105,11 +127,16 @@ final class AutoDriver {
 
     void stop(String reason, String category) {
         if (enabled || (reason != null && !reason.isEmpty())) {
+            boolean wasEnabled = enabled;
             enabled = false;
             fullRunMode = false;
             stopReason = reason == null ? "" : reason;
             outcomeCategory = category == null ? "" : category;
             waitingVersionChange = false;
+            observedBusyAfterSubmit = false;
+            if (wasEnabled || !stopReason.isEmpty()) {
+                DebugLog.log("AUTO STOP category=" + outcomeCategory + " reason=" + stopReason);
+            }
         }
     }
 
@@ -118,29 +145,44 @@ final class AutoDriver {
             lastSeenVersion = version;
             lastProgressMs = nowMs;
             waitingVersionChange = false;
+            observedBusyAfterSubmit = false;
         }
+    }
+
+    void onBusyTransition(long nowMs) {
+        if (enabled && waitingVersionChange && !observedBusyAfterSubmit) {
+            observedBusyAfterSubmit = true;
+            lastProgressMs = nowMs;
+            DebugLog.log("AUTO BUSY_OBSERVED action accepted by game");
+        }
+    }
+
+    String detectManualInputReason() {
+        if (InputHelper.justClickedLeft) return "leftClick";
+        if (InputHelper.justClickedRight) return "rightClick";
+        if (Gdx.input == null) return null;
+        if (Gdx.input.justTouched()) return "justTouched";
+        if (Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE)) return "ESC";
+        if (Gdx.input.isKeyJustPressed(Input.Keys.E)) return "E";
+        for (int k = Input.Keys.NUM_1; k <= Input.Keys.NUM_9; k++) {
+            if (Gdx.input.isKeyJustPressed(k)) return "NUM_" + (k - Input.Keys.NUM_0);
+        }
+        return null;
     }
 
     boolean detectManualInput() {
-        if (InputHelper.justClickedLeft || InputHelper.justClickedRight) {
-            return true;
-        }
-        if (Gdx.input == null) return false;
-        if (Gdx.input.justTouched()) {
-            return true;
-        }
-        if (Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE)
-                || Gdx.input.isKeyJustPressed(Input.Keys.E)) {
-            return true;
-        }
-        for (int k = Input.Keys.NUM_1; k <= Input.Keys.NUM_9; k++) {
-            if (Gdx.input.isKeyJustPressed(k)) return true;
-        }
-        return false;
+        return detectManualInputReason() != null;
     }
 
     void onManualInput() {
-        if (enabled) stop("检测到手动操作，已交还控制权", "human_takeover");
+        onManualInput("");
+    }
+
+    void onManualInput(String source) {
+        if (enabled) {
+            DebugLog.log("MANUAL_INPUT source=" + source);
+            stop("检测到手动操作，已交还控制权", "human_takeover");
+        }
     }
 
     void onCombatEnded() {
@@ -155,8 +197,8 @@ final class AutoDriver {
 
     void onActChanged(int currentAct) {
         if (enabled && fullRunMode && currentAct > startAct) {
+            DebugLog.log("AUTO ACT_ADVANCED " + startAct + " -> " + currentAct);
             startAct = currentAct;
-            // Continue into next act cleanly if supported, or log milestone.
             lastProgressMs = System.currentTimeMillis();
         }
     }
@@ -167,12 +209,13 @@ final class AutoDriver {
 
     boolean checkTimeout(long nowMs) {
         if (!enabled) return false;
-        if (waitingVersionChange && lastSubmitMs > 0L
+        if (waitingVersionChange && !observedBusyAfterSubmit && lastSubmitMs > 0L
                 && nowMs - lastSubmitMs > UNCONFIRMED_ACTION_TIMEOUT_MS) {
             stop("动作未观察到局面变化，已暂停防重复", "no_progress");
             return true;
         }
-        if (lastProgressMs > 0L && nowMs - lastProgressMs > STUCK_TIMEOUT_MS) {
+        long limit = observedBusyAfterSubmit ? BUSY_TIMEOUT_MS : IDLE_STUCK_TIMEOUT_MS;
+        if (lastProgressMs > 0L && nowMs - lastProgressMs > limit) {
             stop("长时间无进展，已自动暂停", "no_progress");
             return true;
         }
@@ -216,6 +259,7 @@ final class AutoDriver {
             lastSubmitMs = nowMs;
             lastProgressMs = nowMs;
             waitingVersionChange = true;
+            observedBusyAfterSubmit = false;
             return res;
         }
         if ("not_executable".equals(res.reason) || res.reason.startsWith("unsupported_kind")) {
@@ -253,10 +297,12 @@ final class AutoDriver {
             lastSubmitMs = nowMs;
             lastProgressMs = nowMs;
             waitingVersionChange = true;
+            observedBusyAfterSubmit = false;
             return res;
         }
-        if ("not_executable".equals(res.reason) || res.reason.startsWith("unsupported_kind")) {
-            stop("存在未评估选项，暂停自动选择", "unsupported");
+        if ("not_executable".equals(res.reason) || res.reason.startsWith("unsupported_kind")
+                || "choice_dispatch_failed".equals(res.reason) || "dispatch_error".equals(res.reason)) {
+            stop("非战斗选择暂停: " + res.reason, "unsupported");
         }
         return res;
     }

@@ -357,8 +357,16 @@ class Window(QWidget):
                 self.feed.current = self.feed._last = frame
                 self.feed.message = PHASES[phase]
                 changed = True
+            elif etype == "action_event":
+                rec = event.get("record")
+                if isinstance(rec, dict):
+                    try:
+                        self.history.log_action(**rec)
+                    except (sqlite3.Error, UnicodeError, TypeError):
+                        self.error = "操作记录写入失败"
             elif etype == "decision" and self.active_source == "v2":
                 state = event.get("state")
+                decision = event.get("decision")
                 if isinstance(state, dict):
                     frame = Frame(
                         event.get("session") or "tcp",
@@ -383,6 +391,14 @@ class Window(QWidget):
                             self.show_strategy()
                     try:
                         self.history.save(frame)
+                        if decision is not None:
+                            raw_res = (
+                                decision.raw_combat
+                                if decision.raw_combat is not None
+                                else decision.raw_advice
+                            )
+                            if raw_res is not None:
+                                self.history.record(frame, raw_res)
                     except (sqlite3.Error, UnicodeError):
                         self.error = "回放写入失败"
                     changed = True

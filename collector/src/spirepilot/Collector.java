@@ -45,6 +45,7 @@ public final class Collector implements PostUpdateSubscriber {
     private boolean loggedError;
 
     public static void initialize() {
+        DebugLog.log("INIT SpirePilot Mod v0.4.1");
         Collector collector = new Collector();
         BaseMod.subscribe(collector);
         BaseMod.subscribe(collector.hud);
@@ -56,23 +57,36 @@ public final class Collector implements PostUpdateSubscriber {
         if (Gdx.input != null) {
             if (Gdx.input.isKeyJustPressed(Input.Keys.F8)) {
                 hud.toggleVisible();
+                DebugLog.log("HOTKEY F8 hudVisible=" + hud.isVisible());
             }
             if (Gdx.input.isKeyJustPressed(Input.Keys.F7)) {
                 executor.toggleDryRun();
+                if (executor.isDryRun() && autoDriver.isEnabled()) {
+                    autoDriver.stop("已切入 F7 演练模式，自动运行已暂停", "dry_run_active");
+                }
+                hud.setNotice(executor.lastNotice());
                 updateModeLabel();
             }
             if (Gdx.input.isKeyJustPressed(Input.Keys.F10)) {
                 boolean inCombat = isCombatActive();
-                autoDriver.toggle(now, inCombat);
+                DebugLog.log("HOTKEY F10 inCombat=" + inCombat + " dryRun=" + executor.isDryRun());
+                autoDriver.toggle(now, inCombat, executor.isDryRun());
+                hud.setNotice(autoDriver.isEnabled() ? "F10 单场战斗自动运行中" : autoDriver.stopReason());
                 updateModeLabel();
             }
             if (Gdx.input.isKeyJustPressed(Input.Keys.F11)) {
-                autoDriver.toggleFullRun(now, AbstractDungeon.actNum);
+                DebugLog.log("HOTKEY F11 act=" + AbstractDungeon.actNum + " dryRun=" + executor.isDryRun());
+                autoDriver.toggleFullRun(now, AbstractDungeon.actNum, executor.isDryRun());
+                hud.setNotice(autoDriver.isFullRunMode() ? "F11 整章自动流程运行中" : autoDriver.stopReason());
                 updateModeLabel();
             }
-            if (autoDriver.isEnabled() && autoDriver.detectManualInput()) {
-                autoDriver.onManualInput();
-                updateModeLabel();
+            if (autoDriver.isEnabled()) {
+                String manual = autoDriver.detectManualInputReason();
+                if (manual != null) {
+                    autoDriver.onManualInput(manual);
+                    hud.setNotice(autoDriver.stopReason());
+                    updateModeLabel();
+                }
             }
         }
         try {
@@ -88,15 +102,20 @@ public final class Collector implements PostUpdateSubscriber {
             if (!inCombat && autoDriver.isEnabled()) {
                 autoDriver.onCombatEnded();
                 executor.clearPlannedHandChoice();
+                if (!autoDriver.isEnabled() && !autoDriver.stopReason().isEmpty()) {
+                    hud.setNotice(autoDriver.stopReason());
+                }
                 updateModeLabel();
             }
             if (autoDriver.isEnabled() && AbstractDungeon.player != null
                     && AbstractDungeon.player.isDraggingCard) {
-                autoDriver.onManualInput();
+                autoDriver.onManualInput("draggingCard");
+                hud.setNotice(autoDriver.stopReason());
                 updateModeLabel();
             }
             if (autoDriver.isEnabled() && !bridge.isConnected()) {
                 autoDriver.onDisconnected();
+                hud.setNotice(autoDriver.stopReason());
                 updateModeLabel();
             }
             // Handle in-combat HandCardSelectScreen (e.g. True Grit+, Burning Pact) while F10/F11 is active.
@@ -122,7 +141,13 @@ public final class Collector implements PostUpdateSubscriber {
                 observed = null;
                 publisher.publish(phase, null, now);
                 syncBridgeInvalid(phase);
-                autoDriver.checkTimeout(now);
+                if ("busy".equals(phase) || "screen".equals(phase) || "idle".equals(phase)) {
+                    autoDriver.onBusyTransition(now);
+                }
+                if (autoDriver.checkTimeout(now)) {
+                    hud.setNotice(autoDriver.stopReason());
+                    updateModeLabel();
+                }
                 return;
             }
             // Refresh HUD with latest matching decision even between sample ticks.
@@ -132,24 +157,30 @@ public final class Collector implements PostUpdateSubscriber {
             boolean ready = currentCatalog != null && lastBridgeState != null;
             if (!choice) {
                 if (Gdx.input != null && Gdx.input.isKeyJustPressed(Input.Keys.F9)) {
+                    DebugLog.log("HOTKEY F9 combat ready=" + ready + " dryRun=" + executor.isDryRun());
                     executor.executeLiveCombatStep(
                             bridge, hud, runId, bridgeVersion, currentCatalog,
                             bridge.latestResponse(), bridge.strategyRev(), ready, "f9");
+                    hud.setNotice(executor.lastNotice());
                 } else if (autoDriver.isEnabled()) {
                     autoDriver.stepCombat(
                             executor, bridge, hud, runId, bridgeVersion, currentCatalog,
                             bridge.latestResponse(), bridge.strategyRev(), ready, false, now);
+                    hud.setNotice(autoDriver.isEnabled() ? executor.lastNotice() : autoDriver.stopReason());
                     updateModeLabel();
                 }
             } else {
                 if (Gdx.input != null && Gdx.input.isKeyJustPressed(Input.Keys.F9)) {
+                    DebugLog.log("HOTKEY F9 choice ready=" + ready + " dryRun=" + executor.isDryRun());
                     executor.executeLiveChoiceStep(
                             bridge, hud, runId, bridgeVersion, currentCatalog,
                             bridge.latestResponse(), bridge.strategyRev(), ready, "f9");
+                    hud.setNotice(executor.lastNotice());
                 } else if (autoDriver.isFullRunMode()) {
                     autoDriver.stepChoice(
                             executor, bridge, hud, runId, bridgeVersion, currentCatalog,
                             bridge.latestResponse(), bridge.strategyRev(), ready, now);
+                    hud.setNotice(autoDriver.isFullRunMode() ? executor.lastNotice() : autoDriver.stopReason());
                     updateModeLabel();
                 }
             }
@@ -214,6 +245,8 @@ public final class Collector implements PostUpdateSubscriber {
                     : ActionCatalog.buildCombat(decisionId);
             executor.onNewStableVersion(bridge, runId, bridgeVersion);
             autoDriver.noteProgress(bridgeVersion, System.currentTimeMillis());
+            DebugLog.log("DECISION_REQ id=" + decisionId + " act=" + AbstractDungeon.actNum
+                    + " floor=" + AbstractDungeon.floorNum + " actions=" + currentCatalog.size());
             bridge.requestDecision(runId, bridgeVersion, decisionId, state, currentCatalog.toWire());
         }
     }
@@ -225,10 +258,11 @@ public final class Collector implements PostUpdateSubscriber {
     }
 
     private void updateModeLabel() {
+        hud.setDryRun(executor.isDryRun());
         if (autoDriver.isFullRunMode()) {
-            hud.setModeLabel(executor.isDryRun() ? "整章演练(F11)" : "整章自动(F11)");
+            hud.setModeLabel("整章自动(F11)");
         } else if (autoDriver.isEnabled()) {
-            hud.setModeLabel(executor.isDryRun() ? "自动演练(F10)" : "自动战斗(F10)");
+            hud.setModeLabel("自动战斗(F10)");
         } else if (executor.isDryRun()) {
             hud.setModeLabel("演练模式(F7)");
         } else {

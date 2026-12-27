@@ -35,6 +35,8 @@ final class HudRenderer implements PostRenderSubscriber {
     private volatile ActionCatalog catalog;
     private volatile JsonObject decision;
     private volatile String statusBanner = "";
+    private volatile String noticeText = "";
+    private volatile boolean dryRunActive = false;
     private volatile boolean combatReady = false;
     private volatile String modeLabel = "只读提示";
     private float pulseTime = 0f;
@@ -50,6 +52,14 @@ final class HudRenderer implements PostRenderSubscriber {
 
     void setModeLabel(String label) {
         this.modeLabel = label == null ? "只读提示" : label;
+    }
+
+    void setDryRun(boolean active) {
+        this.dryRunActive = active;
+    }
+
+    void setNotice(String text) {
+        this.noticeText = text == null ? "" : text;
     }
 
     void clear(String reason) {
@@ -189,20 +199,28 @@ final class HudRenderer implements PostRenderSubscriber {
         int shown = Math.min(3, ranked.size());
         String reason = str(resp, "reason");
         if (reason.length() > 52) reason = reason.substring(0, 51) + "…";
+        String notice = noticeText == null ? "" : noticeText;
+        if (notice.length() > 48) notice = notice.substring(0, 47) + "…";
 
-        int lines = 2 + (shown > 0 ? shown : 1) + (reason.isEmpty() ? 0 : 1);
+        int lines = 2 + (shown > 0 ? shown : 1) + (reason.isEmpty() ? 0 : 1)
+                + (dryRunActive ? 1 : 0) + (notice.isEmpty() ? 0 : 1);
         float panelH = pad * 2f + lines * lineH + 10f * s;
         float y = topY - panelH;
 
         drawRect(sb, x, y, panelW, panelH, PANEL_BG);
-        drawBorder(sb, x, y, panelW, panelH, PANEL_BORDER, 2f * s);
+        drawBorder(sb, x, y, panelW, panelH, dryRunActive ? WARN : PANEL_BORDER, 2f * s);
 
         float curY = topY - pad - 4f * s;
         FontHelper.renderFontLeftTopAligned(sb, FontHelper.tipHeaderFont,
-                "SpirePilot · " + modeLabel, x + pad, curY, GOLD);
+                "SpirePilot · " + modeLabel, x + pad, curY, dryRunActive ? WARN : GOLD);
         FontHelper.renderFontRightTopAligned(sb, FontHelper.tipBodyFont,
                 coverageText, x + panelW - pad, curY, covColor);
         curY -= lineH;
+        if (dryRunActive) {
+            FontHelper.renderFontLeftTopAligned(sb, FontHelper.tipBodyFont,
+                    "演练模式已开：仅记录不操作，再按 F7 退出", x + pad, curY, WARN);
+            curY -= lineH;
+        }
 
         if ("unsupported".equals(status) || "no_advice".equals(status) || shown == 0) {
             String msg = reason.isEmpty() ? "当前局面暂不支持自动排序" : reason;
@@ -236,6 +254,11 @@ final class HudRenderer implements PostRenderSubscriber {
             }
         }
 
+        if (!notice.isEmpty()) {
+            FontHelper.renderFontLeftTopAligned(sb, FontHelper.tipBodyFont,
+                    notice, x + pad, curY, CYAN);
+            curY -= lineH;
+        }
         FontHelper.renderFontLeftTopAligned(sb, FontHelper.tipBodyFont,
                 "F7 演练 · F8 隐藏 · F9 单步 · F10 战斗 · F11 整章", x + pad, curY, MUTED);
     }

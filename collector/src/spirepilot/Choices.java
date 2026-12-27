@@ -616,7 +616,16 @@ final class Choices {
         MapRoomNode current = AbstractDungeon.currMapNode;
         boolean initial = !AbstractDungeon.firstRoomChosen;
         int start = initial ? 0 : current.y + 1;
-        if (rows == null || start < 0 || start >= rows.size()) return null;
+        if (rows == null || start < 0) return null;
+        if (start >= rows.size()) {
+            // Top campfire row (y == 14): next step on map is clicking the Act Boss icon.
+            if (!initial && current != null && current.y == rows.size() - 1) {
+                JsonArray options = new JsonArray();
+                options.add(option("enter_boss", "挑战本层首领", true));
+                return scene("proceed", options);
+            }
+            return null;
+        }
         JsonArray starts = new JsonArray();
         JsonArray nodes = new JsonArray();
         for (int y = start; y < rows.size(); y++) {

@@ -9,8 +9,12 @@ import com.megacrit.cardcrawl.characters.AbstractPlayer;
 import com.megacrit.cardcrawl.core.CardCrawlGame;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.helpers.Hitbox;
+import com.megacrit.cardcrawl.map.MapEdge;
+import com.megacrit.cardcrawl.map.MapRoomNode;
 import com.megacrit.cardcrawl.relics.AbstractRelic;
 import com.megacrit.cardcrawl.rewards.RewardItem;
+import com.megacrit.cardcrawl.rooms.EventRoom;
+import com.megacrit.cardcrawl.rooms.MonsterRoomBoss;
 import com.megacrit.cardcrawl.screens.CardRewardScreen;
 import com.megacrit.cardcrawl.screens.select.BossRelicSelectScreen;
 import com.megacrit.cardcrawl.screens.select.GridCardSelectScreen;
@@ -24,10 +28,9 @@ import java.lang.reflect.Method;
 
 /**
  * Single-step verified game action executor (F9 / F10 / F11 / dry-run).
- * Enforces strict idempotency (at most 1 action per decision_id@strategy_rev),
- * live object validation, potion destruction, combat HandCardSelectScreen,
- * Act I non-combat screens (reward, card reward, boss relic, chest, shop,
- * campfire, event, grid confirm, map route, proceed), and zero synthetic coordinates.
+ * Enforces strict idempotency (at most 1 live action per decision_id@strategy_rev),
+ * live object validation, bytecode-verified vanilla StS entry points (zero mouse hover
+ * dependency and zero synthetic coordinates), and full diagnostic logging.
  */
 final class ActionExecutor {
     static final class CheckResult {
@@ -51,6 +54,7 @@ final class ActionExecutor {
 
     private boolean dryRun = Boolean.getBoolean("spirepilot.dryRun");
     private String consumedKey = "";
+    private String dryRunConsumedKey = "";
     private String pendingDecisionId = "";
     private String pendingActionId = "";
     private int pendingStrategyRev = 0;
@@ -63,6 +67,10 @@ final class ActionExecutor {
     private long plannedHandExpiryMs = 0L;
     private Method handSelectMethod;
     private Field proceedHbField;
+    private Field mapAnimWaitField;
+    private Method mapNodeSoundMethod;
+    private Method cardAcquireMethod;
+    private Method cardTakeRewardMethod;
     private Method shopPurchaseCardMethod;
     private Method shopPurchasePurgeMethod;
     private Method bossObtainMethod;
@@ -74,11 +82,19 @@ final class ActionExecutor {
 
     void setDryRun(boolean dryRun) {
         this.dryRun = dryRun;
+        this.consumedKey = "";
+        this.dryRunConsumedKey = "";
     }
 
     void toggleDryRun() {
         this.dryRun = !this.dryRun;
-        this.lastNotice = dryRun ? "已切换演练模式（仅记录不执行）" : "已切换执行模式（F9/F10/F11）";
+        // Never let a previous dry-run record block subsequent live execution on the same screen.
+        this.consumedKey = "";
+        this.dryRunConsumedKey = "";
+        this.lastNotice = dryRun
+                ? "已开启 F7 演练模式（仅记录，不触发操作）"
+                : "已关闭 F7 演练，恢复执行（F9/F10/F11）";
+        DebugLog.log("HOTKEY F7 toggleDryRun -> dryRun=" + dryRun);
     }
 
     String lastNotice() {
@@ -101,6 +117,8 @@ final class ActionExecutor {
 
     void onNewStableVersion(BridgeClient bridge, String run, int newVersion) {
         if (!pendingDecisionId.isEmpty() && newVersion > pendingVersion) {
+            DebugLog.log("OBSERVED decision=" + pendingDecisionId
+                    + " action=" + pendingActionId + " next_v=" + newVersion);
             bridge.reportAction(run, pendingVersion, pendingDecisionId, pendingStrategyRev,
                     pendingActionId, pendingActor, "observed", newVersion, "局面已推进至新版本");
             pendingDecisionId = "";
@@ -111,6 +129,11 @@ final class ActionExecutor {
 
     CheckResult validate(ActionCatalog catalog, JsonObject response, int expectedStrategyRev,
                          boolean liveReady, boolean allowExtendedKinds) {
+        return validateInternal(catalog, response, expectedStrategyRev, liveReady, allowExtendedKinds, consumedKey);
+    }
+
+    private CheckResult validateInternal(ActionCatalog catalog, JsonObject response, int expectedStrategyRev,
+                                         boolean liveReady, boolean allowExtendedKinds, String lockKey) {
         if (!liveReady) {
             return new CheckResult(false, "rejected", "not_ready", "", null, null);
         }
@@ -129,7 +152,7 @@ final class ActionExecutor {
             return new CheckResult(false, "rejected", "stale_strategy", "", null, null);
         }
         String key = respDecisionId + "@" + respRev;
-        if (key.equals(consumedKey)) {
+        if (key.equals(lockKey)) {
             return new CheckResult(false, "rejected", "duplicate_decision", key, null, null);
         }
         if (!response.has("ranked") || !response.get("ranked").isJsonArray()) {
@@ -172,9 +195,12 @@ final class ActionExecutor {
                               ActionCatalog catalog, JsonObject response,
                               int expectedStrategyRev, boolean liveReady, String actor,
                               boolean allowChoice) {
-        CheckResult check = validate(catalog, response, expectedStrategyRev, liveReady, allowChoice);
+        CheckResult check = validateInternal(
+                catalog, response, expectedStrategyRev, liveReady, allowChoice, dryRunConsumedKey);
         String decisionId = catalog != null ? catalog.decisionId() : "";
         if (!check.allowed) {
+            lastNotice = "演练跳过: " + check.reason;
+            DebugLog.log("DRY_RUN REJECTED actor=" + actor + " decision=" + decisionId + " reason=" + check.reason);
             if (bridge != null) {
                 bridge.reportAction(run, version, decisionId, expectedStrategyRev,
                         check.binding != null ? check.binding.actionId : "",
@@ -182,8 +208,11 @@ final class ActionExecutor {
             }
             return check;
         }
-        consumedKey = check.decisionKey;
-        lastNotice = "演练记录: " + check.binding.label;
+        dryRunConsumedKey = check.decisionKey;
+        lastNotice = "演练仅记录: " + check.binding.label + "（未操作游戏）";
+        DebugLog.log("DRY_RUN RECORDED actor=" + actor + " key=" + check.decisionKey
+                + " kind=" + check.binding.kind + " sub=" + check.binding.subKind
+                + " label=" + check.binding.label);
         System.out.println("[SpirePilot][DryRun] " + check.decisionKey
                 + " -> " + check.binding.kind + " (" + check.binding.label + ")");
         if (bridge != null) {
@@ -199,17 +228,14 @@ final class ActionExecutor {
                                       ActionCatalog catalog, JsonObject response,
                                       int expectedStrategyRev, boolean liveReady, String actor) {
         if (dryRun) {
-            CheckResult dry = executeDryRun(
+            return executeDryRun(
                     bridge, run, version, catalog, response, expectedStrategyRev, liveReady, actor, false);
-            if (hud != null && dry.allowed) {
-                hud.clear("演练记录: " + dry.binding.label);
-            }
-            return dry;
         }
         CheckResult check = validate(catalog, response, expectedStrategyRev, liveReady, false);
         String decisionId = catalog != null ? catalog.decisionId() : "";
         if (!check.allowed) {
             lastNotice = "拒绝执行: " + check.reason;
+            DebugLog.log("COMBAT REJECTED actor=" + actor + " decision=" + decisionId + " reason=" + check.reason);
             if (bridge != null) {
                 bridge.reportAction(run, version, decisionId, expectedStrategyRev,
                         check.binding != null ? check.binding.actionId : "",
@@ -225,6 +251,8 @@ final class ActionExecutor {
                 || manager.phase != GameActionManager.Phase.WAITING_ON_USER
                 || !check.binding.isStillValid()) {
             lastNotice = "实时校验未通过，已暂停执行";
+            DebugLog.log("COMBAT LIVE_GUARD_FAILED actor=" + actor + " decision=" + decisionId
+                    + " action=" + check.binding.actionId);
             if (bridge != null) {
                 bridge.reportAction(run, version, decisionId, expectedStrategyRev,
                         check.binding.actionId, actor, "rejected", null, "live_guard_failed");
@@ -261,25 +289,18 @@ final class ActionExecutor {
         return recordSubmitted(bridge, hud, run, version, decisionId, expectedStrategyRev, actor, check);
     }
 
-    /**
-     * Execute one verified non-combat decision (combat_reward, card_reward, boss_relic,
-     * chest, proceed, shop, campfire, event/neow, grid card selection, map route).
-     */
     CheckResult executeLiveChoiceStep(BridgeClient bridge, HudRenderer hud, String run, int version,
                                       ActionCatalog catalog, JsonObject response,
                                       int expectedStrategyRev, boolean liveReady, String actor) {
         if (dryRun) {
-            CheckResult dry = executeDryRun(
+            return executeDryRun(
                     bridge, run, version, catalog, response, expectedStrategyRev, liveReady, actor, true);
-            if (hud != null && dry.allowed) {
-                hud.clear("演练记录: " + dry.binding.label);
-            }
-            return dry;
         }
         CheckResult check = validate(catalog, response, expectedStrategyRev, liveReady, true);
         String decisionId = catalog != null ? catalog.decisionId() : "";
         if (!check.allowed) {
             lastNotice = "拒绝执行: " + check.reason;
+            DebugLog.log("CHOICE REJECTED actor=" + actor + " decision=" + decisionId + " reason=" + check.reason);
             if (bridge != null) {
                 bridge.reportAction(run, version, decisionId, expectedStrategyRev,
                         check.binding != null ? check.binding.actionId : "",
@@ -289,6 +310,9 @@ final class ActionExecutor {
         }
         ActionCatalog.Binding b = check.binding;
         if (!b.isStillValid()) {
+            lastNotice = "非战斗实时校验未通过";
+            DebugLog.log("CHOICE LIVE_GUARD_FAILED actor=" + actor + " decision=" + decisionId
+                    + " kind=" + b.kind + " sub=" + b.subKind);
             if (bridge != null) {
                 bridge.reportAction(run, version, decisionId, expectedStrategyRev,
                         b.actionId, actor, "rejected", null, "live_choice_guard_failed");
@@ -300,10 +324,16 @@ final class ActionExecutor {
         consumedKey = check.decisionKey;
         try {
             if (!dispatchChoiceBinding(b)) {
+                lastNotice = "动作派发失败: " + b.subKind;
+                DebugLog.log("CHOICE DISPATCH_FALSE actor=" + actor + " decision=" + decisionId
+                        + " kind=" + b.kind + " sub=" + b.subKind);
                 return new CheckResult(false, "rejected", "choice_dispatch_failed",
                         check.decisionKey, b, check.topRanked);
             }
         } catch (ReflectiveOperationException | RuntimeException err) {
+            lastNotice = "派发异常: " + err.getClass().getSimpleName();
+            DebugLog.log("CHOICE DISPATCH_ERROR actor=" + actor + " decision=" + decisionId
+                    + " sub=" + b.subKind + " err=" + err);
             if (bridge != null) {
                 bridge.reportAction(run, version, decisionId, expectedStrategyRev,
                         b.actionId, actor, "rejected", null, "dispatch_error:" + err.getMessage());
@@ -316,13 +346,12 @@ final class ActionExecutor {
 
     private boolean dispatchChoiceBinding(ActionCatalog.Binding b) throws ReflectiveOperationException {
         if ("CHOOSE_ROUTE".equals(b.kind) && b.mapNode != null) {
-            if (AbstractDungeon.dungeonMapScreen == null || AbstractDungeon.dungeonMapScreen.clicked) {
-                return false;
-            }
-            b.mapNode.hb.clicked = true;
-            return true;
+            return triggerMapNode(b.mapNode);
         }
         String sub = b.subKind;
+        if ("enter_boss".equals(sub)) {
+            return triggerBossNode();
+        }
         if ("reward_item".equals(sub) && b.rewardItem != null) {
             if (b.rewardItem.type == RewardItem.RewardType.CARD) {
                 Choices.markCardRewardHandled(b.rewardItem);
@@ -330,9 +359,8 @@ final class ActionExecutor {
             b.rewardItem.hb.clicked = true;
             return true;
         }
-        if ("card_reward".equals(sub) && b.card != null) {
-            b.card.hb.clicked = true;
-            return true;
+        if ("card_reward".equals(sub) && b.card != null && AbstractDungeon.cardRewardScreen != null) {
+            return triggerCardRewardPick(AbstractDungeon.cardRewardScreen, b.card);
         }
         if ("skip".equals(sub) && AbstractDungeon.cardRewardScreen != null) {
             SkipCardButton skip = Choices.read(CardRewardScreen.class, AbstractDungeon.cardRewardScreen, "skipButton");
@@ -414,16 +442,101 @@ final class ActionExecutor {
             AbstractDungeon.overlayMenu.cancelButton.hb.clicked = true;
             return true;
         }
-        if ("grid_card".equals(sub) && b.card != null) {
-            b.card.hb.clicked = true;
-            return true;
+        if ("grid_card".equals(sub) && b.card != null && AbstractDungeon.gridSelectScreen != null) {
+            return triggerGridCardPick(AbstractDungeon.gridSelectScreen, b.card);
         }
         return false;
     }
 
     /**
-     * Confirm GridCardSelectScreen once the preview confirmScreenUp is showing.
+     * Exact bytecode-verified MapRoomNode transition without mouse hover.
+     * Setting animWaitTimer triggers MapRoomNode.update()'s native room entry path.
      */
+    private boolean triggerMapNode(MapRoomNode node) throws ReflectiveOperationException {
+        if (AbstractDungeon.dungeonMapScreen == null || AbstractDungeon.dungeonMapScreen.clicked) {
+            return false;
+        }
+        if (mapAnimWaitField == null) {
+            mapAnimWaitField = MapRoomNode.class.getDeclaredField("animWaitTimer");
+            mapAnimWaitField.setAccessible(true);
+        }
+        float curTimer = mapAnimWaitField.getFloat(node);
+        if (curTimer > 0f) return false;
+        if (mapNodeSoundMethod == null) {
+            mapNodeSoundMethod = MapRoomNode.class.getDeclaredMethod("playNodeSelectedSound");
+            mapNodeSoundMethod.setAccessible(true);
+        }
+        mapNodeSoundMethod.invoke(node);
+        AbstractDungeon.dungeonMapScreen.clicked = false;
+        AbstractDungeon.dungeonMapScreen.clickTimer = 0f;
+        if (node.room instanceof EventRoom) {
+            CardCrawlGame.mysteryMachine++;
+        }
+        mapAnimWaitField.setFloat(node, 0.12f);
+        return true;
+    }
+
+    /**
+     * Exact bytecode-verified DungeonMap Boss node entry when currMapNode is at row y == 14.
+     */
+    private boolean triggerBossNode() {
+        MapRoomNode cur = AbstractDungeon.getCurrMapNode();
+        if (cur != null) {
+            cur.taken = true;
+            for (MapEdge edge : cur.getEdges()) {
+                if (edge != null) edge.markAsTaken();
+            }
+        }
+        CardCrawlGame.music.fadeOutTempBGM();
+        MapRoomNode bossNode = new MapRoomNode(-1, 15);
+        bossNode.room = new MonsterRoomBoss();
+        AbstractDungeon.nextRoom = bossNode;
+        AbstractDungeon.nextRoomTransitionStart();
+        return true;
+    }
+
+    /**
+     * Exact bytecode-verified CardRewardScreen card acquisition without requiring mouse hover.
+     */
+    private boolean triggerCardRewardPick(CardRewardScreen scr, AbstractCard card)
+            throws ReflectiveOperationException {
+        SkipCardButton skip = Choices.read(CardRewardScreen.class, scr, "skipButton");
+        if (skip != null) skip.hide();
+        SingingBowlButton bowl = Choices.read(CardRewardScreen.class, scr, "bowlButton");
+        if (bowl != null) bowl.hide();
+        if (cardAcquireMethod == null) {
+            cardAcquireMethod = CardRewardScreen.class.getDeclaredMethod("acquireCard", AbstractCard.class);
+            cardAcquireMethod.setAccessible(true);
+        }
+        if (cardTakeRewardMethod == null) {
+            cardTakeRewardMethod = CardRewardScreen.class.getDeclaredMethod("takeReward");
+            cardTakeRewardMethod.setAccessible(true);
+        }
+        cardAcquireMethod.invoke(scr, card);
+        cardTakeRewardMethod.invoke(scr);
+        AbstractDungeon.closeCurrentScreen();
+        return true;
+    }
+
+    /**
+     * Exact bytecode-verified GridCardSelectScreen selection without requiring mouse hover.
+     */
+    private boolean triggerGridCardPick(GridCardSelectScreen scr, AbstractCard card)
+            throws ReflectiveOperationException {
+        int numCards = Choices.read(GridCardSelectScreen.class, scr, "numCards");
+        if (!scr.selectedCards.contains(card)) {
+            scr.selectedCards.add(card);
+        }
+        if (scr.selectedCards.size() >= Math.max(1, numCards)) {
+            if (AbstractDungeon.overlayMenu != null && AbstractDungeon.overlayMenu.cancelButton != null) {
+                AbstractDungeon.overlayMenu.cancelButton.hide();
+            }
+            scr.confirmScreenUp = false;
+            AbstractDungeon.closeCurrentScreen();
+        }
+        return true;
+    }
+
     boolean stepGridConfirm(BridgeClient bridge, String run, int version, String actor) {
         if (dryRun) return false;
         GridCardSelectScreen scr = AbstractDungeon.gridSelectScreen;
@@ -432,6 +545,7 @@ final class ActionExecutor {
             return false;
         }
         scr.confirmButton.hb.clicked = true;
+        DebugLog.log("GRID_CONFIRM actor=" + actor + " v=" + version);
         if (bridge != null) {
             bridge.reportAction(run, version, pendingDecisionId, pendingStrategyRev,
                     "grid-confirm", actor, "submitted", null, "确认网格选牌");
@@ -461,7 +575,9 @@ final class ActionExecutor {
         pendingStrategyRev = rev;
         pendingVersion = version;
         pendingActor = actor;
-        lastNotice = "已执行: " + b.label;
+        lastNotice = "已执行(" + actor.toUpperCase() + "): " + b.label;
+        DebugLog.log("SUBMITTED actor=" + actor + " key=" + check.decisionKey
+                + " kind=" + b.kind + " sub=" + b.subKind + " label=" + b.label);
         if (hud != null) {
             hud.clear("已提交动作，等待结算…");
         }
@@ -482,6 +598,7 @@ final class ActionExecutor {
             if (screen.button != null && !screen.button.isDisabled && screen.button.hb != null) {
                 screen.button.hb.clicked = true;
                 clearPlannedHandChoice();
+                DebugLog.log("HAND_SELECT confirm actor=" + actor + " v=" + version);
                 if (bridge != null) {
                     bridge.reportAction(run, version, pendingDecisionId, pendingStrategyRev,
                             "hand-select-confirm", actor, "submitted", null, "确认战斗选牌");
@@ -511,6 +628,7 @@ final class ActionExecutor {
             }
             screen.hoveredCard = matched;
             handSelectMethod.invoke(screen);
+            DebugLog.log("HAND_SELECT picked=" + matched.name + " actor=" + actor);
             return "done";
         } catch (ReflectiveOperationException | RuntimeException err) {
             return "unsupported";
