@@ -172,6 +172,16 @@ RELICS = {
     "The Specimen",
     "TwistedFunnel",
     "Ninja Scroll",
+    # Defect class relics (verified via desktop-1.0.jar)
+    "Cracked Core",
+    "FrozenCore",
+    "DataDisk",
+    "Cables",
+    "Emotion Chip",
+    "Inserter",
+    "Nuclear Battery",
+    "Runic Capacitor",
+    "Symbiotic Virus",
 }
 ENEMIES = {
     # Act I (Exordium: 25)
@@ -317,6 +327,23 @@ PLAYER_EXTRA_POWERS = {
     "Draw Card",
     "Night Terror",
     "DuplicationPower",
+    # Defect player powers (verified via desktop-1.0.jar)
+    "Bias",
+    "Echo Form",
+    "Electro",
+    "StaticDischarge",
+    "Loop",
+    "Creative AI",
+    "Heatsink",
+    "Storm",
+    "Amplify",
+    "Hello",
+    "Repair",
+    "EnergizedBlue",
+    "Rebound",
+    "Equilibrium",
+    "Conserve",
+    "Draw",
 }
 ENEMY_POWERS = {
     "Strength",
@@ -359,7 +386,10 @@ ENEMY_POWERS = {
     "Choked",
     "CorpseExplosionPower",
     "Shackled",
+    # Defect enemy powers (verified via desktop-1.0.jar)
+    "Lockon",
 }
+ORB_KINDS = {"Lightning", "Frost", "Dark", "Plasma"}
 
 
 class Unsupported(ValueError):
@@ -373,6 +403,7 @@ class Card:
     cost: int
     upgrades: int
     rampage: int = 0
+    extra_block: int = 0
 
     @property
     def rule(self):
@@ -406,7 +437,18 @@ class Card:
     def base_damage(self):
         if self.id == "Searing Blow":
             return 12 + self.upgrades * (self.upgrades + 7) // 2
-        return self.rule["damage"][self.level] + self.rampage
+        return max(0, self.rule["damage"][self.level] + self.rampage)
+
+    @property
+    def base_block(self):
+        return max(0, self.rule["block"][self.level] + self.extra_block)
+
+
+@dataclass(frozen=True, slots=True)
+class Orb:
+    kind: str
+    evoke: int
+    passive: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -463,6 +505,7 @@ class Enemy:
     poison: int = 0
     choked: int = 0
     corpse_explosion: int = 0
+    lockon: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -506,6 +549,13 @@ class State:
     attacks_played: int = 0
     discarded_this_turn: int = 0
     kite_used: bool = False
+    orbs: tuple[Orb, ...] = ()
+    orb_slots: int = 0
+    focus: int = 0
+    initial_focus: int = 0
+    frost_channeled: int = 0
+    lightning_channeled: int = 0
+    echo_used: int = 0
 
     def has_relic(self, rid: str) -> bool:
         return any(name == rid for name, _ in self.relics)
@@ -568,7 +618,7 @@ def _powers(obj, allowed):
             raise Unsupported(f"暂未支持状态 · {key}")
         low = (
             -999
-            if key in {"Strength", "Dexterity", "DexLoss", "Wraith Form v2"}
+            if key in {"Strength", "Dexterity", "DexLoss", "Wraith Form v2", "Focus"}
             else 0
         )
         if key in {
@@ -586,6 +636,8 @@ def _powers(obj, allowed):
             "Compulsive",
             "Surrounded",
             "EndTurnDeath",
+            "Electro",
+            "Conserve",
         }:
             low = -1
         _number(values, key, low)
@@ -669,18 +721,28 @@ def _enemy(obj, vulnerable, odd_mushroom=False, paper_crane=False):
         powers.get("Poison", 0),
         powers.get("Choked", 0),
         powers.get("CorpseExplosionPower", 0),
+        powers.get("Lockon", 0),
     )
 
 
 def _parse(obj):
     _text(obj, "run")
-    check_combat(_text(obj, "character"), _number(obj, "act", 1), Unsupported)
+    character = _text(obj, "character")
+    check_combat(character, _number(obj, "act", 1), Unsupported)
     _number(obj, "floor", 1)
     _number(obj, "turn", 1)
     _number(obj, "ascension", 0, 20)
     player = obj["player"]
     hp = _number(player, "hp", 1, _number(player, "max_hp", 1))
-    base_powers = {"Strength", "Dexterity", "Frail", "Weakened", "Vulnerable", "Flex"}
+    base_powers = {
+        "Strength",
+        "Dexterity",
+        "Frail",
+        "Weakened",
+        "Vulnerable",
+        "Flex",
+        "Focus",
+    }
     powers = _powers(
         player,
         base_powers
@@ -737,16 +799,28 @@ def _parse(obj):
         elif cid == "Glass Knife" and "base_damage" in item:
             default_gk = CARDS[cid]["damage"][min(level, 1)]
             rampage = _number(item, "base_damage", 0) - default_gk
+        elif CARDS[cid].get("dynamic_damage") and "base_damage" in item:
+            default_d = CARDS[cid]["damage"][min(level, 1)]
+            rampage = _number(item, "base_damage", 0) - default_d
         else:
             rampage = 0
-        card = Card(slot, cid, cost, level, rampage)
+        if CARDS[cid].get("dynamic_block") and "base_block" in item:
+            default_b = CARDS[cid]["block"][min(level, 1)]
+            extra_block = _number(item, "base_block", 0) - default_b
+        else:
+            extra_block = 0
+        card = Card(slot, cid, cost, level, rampage, extra_block)
         for stat in ("damage", "block"):
             field = "base_" + stat
-            if field in item and stat in CARDS[cid]:
+            if (
+                field in item
+                and stat in CARDS[cid]
+                and not CARDS[cid].get("dynamic_" + stat)
+            ):
                 expected = (
                     card.base_damage
                     if stat == "damage"
-                    else card.rule[stat][card.level]
+                    else card.base_block
                 )
                 if _number(item, field, -999) != expected:
                     raise Unsupported(f"基础属性不符 · {CARDS[cid]['name']} · {field}")
@@ -796,6 +870,36 @@ def _parse(obj):
         if "discarded_this_turn" in obj
         else 0
     )
+    focus = powers.get("Focus", 0)
+    orbs = []
+    if "orbs" in obj:
+        for orb_item in _items(obj, "orbs", 10):
+            oid = _text(orb_item, "id")
+            if oid == "Empty":
+                continue
+            if oid not in ORB_KINDS:
+                raise Unsupported(f"暂未支持充能球 · {oid}")
+            orbs.append(
+                Orb(
+                    oid,
+                    _number(orb_item, "evoke", 0, 9999),
+                    _number(orb_item, "passive", 0, 9999),
+                )
+            )
+    default_slots = 3 if character == "DEFECT" else 0
+    orb_slots = (
+        _number(obj, "orb_slots", 0, 10) if "orb_slots" in obj else default_slots
+    )
+    orb_slots = max(orb_slots, len(orbs))
+    frost_channeled = (
+        _number(obj, "frost_channeled", 0, 999) if "frost_channeled" in obj else 0
+    )
+    lightning_channeled = (
+        _number(obj, "lightning_channeled", 0, 999)
+        if "lightning_channeled" in obj
+        else 0
+    )
+    echo_used = (cards_played or 0) if "Echo Form" in buffs else 0
     return State(
         hp,
         _number(player, "energy", 0, 99),
@@ -828,6 +932,13 @@ def _parse(obj):
         attacks_played=attacks_played,
         discarded_this_turn=discarded_this_turn,
         kite_used=discarded_this_turn > 0,
+        orbs=tuple(orbs),
+        orb_slots=orb_slots,
+        focus=focus,
+        initial_focus=focus,
+        frost_channeled=frost_channeled,
+        lightning_channeled=lightning_channeled,
+        echo_used=echo_used,
     )
 
 

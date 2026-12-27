@@ -114,8 +114,20 @@ public final class Probe {
                 gameClass("cards.AbstractCard"), gameClass("monsters.AbstractMonster"));
         gameClass("ui.buttons.EndTurnButton").getMethod("disable", boolean.class);
         if (!Modifier.isPublic(gameClass("actions.GameActionManager").getField("cardQueue").getModifiers())
-                || !Modifier.isPublic(gameClass("actions.GameActionManager").getField("totalDiscardedThisTurn").getModifiers())) {
+                || !Modifier.isPublic(gameClass("actions.GameActionManager").getField("totalDiscardedThisTurn").getModifiers())
+                || !Modifier.isPublic(gameClass("actions.GameActionManager").getField("orbsChanneledThisCombat").getModifiers())) {
             throw new AssertionError("GameActionManager fields");
+        }
+        Class<?> playerCls = gameClass("characters.AbstractPlayer");
+        if (!Modifier.isPublic(playerCls.getField("maxOrbs").getModifiers())
+                || !Modifier.isPublic(playerCls.getField("orbs").getModifiers())) {
+            throw new AssertionError("AbstractPlayer orb fields");
+        }
+        Class<?> orbCls = gameClass("orbs.AbstractOrb");
+        for (String name : new String[]{"ID", "evokeAmount", "passiveAmount"}) {
+            if (!Modifier.isPublic(orbCls.getField(name).getModifiers())) {
+                throw new AssertionError("AbstractOrb." + name);
+            }
         }
         gameClass("ui.panels.TopPanel").getMethod("destroyPotion", int.class);
         gameClass("relics.AbstractRelic").getMethod("onUsePotion");

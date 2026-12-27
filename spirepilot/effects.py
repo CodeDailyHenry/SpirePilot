@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from .model import Card, Potion, State, attack_damage, intent_damage
+from .model import Card, Orb, Potion, State, attack_damage, intent_damage
 from .potions import POTIONS, retention_cost
 
 
@@ -83,6 +83,28 @@ HIGH_VALUE_CARDS = {
     "Bouncing Flask",
     "Crippling Poison",
     "Deadly Poison",
+    # Defect
+    "Defragment",
+    "Biased Cognition",
+    "Electrodynamics",
+    "Echo Form",
+    "Glacier",
+    "Coolheaded",
+    "Seek",
+    "Fission",
+    "Capacitor",
+    "Loop",
+    "Core Surge",
+    "Self Repair",
+    "Buffer",
+    "All For One",
+    "Undo",
+    "Ball Lightning",
+    "Cold Snap",
+    "Sunder",
+    "Hyperbeam",
+    "Hologram",
+    "Genetic Algorithm",
 }
 DRAW_FOLLOWUPS = {
     "Pommel Strike",
@@ -102,6 +124,16 @@ DRAW_FOLLOWUPS = {
     "Expertise",
     "Prepared",
     "Quick Slash",
+    "Coolheaded",
+    "Compile Driver",
+    "FTL",
+    "Skim",
+    "Steam Power",
+    "Sweeping Beam",
+    "Seek",
+    "Reboot",
+    "Fission",
+    "Scrape",
 }
 
 
@@ -112,7 +144,7 @@ def _upgrade_value(card: Card) -> int:
         return 32
     if card.kind == "power" or card.id in HIGH_VALUE_CARDS:
         return 30
-    if card.id not in {"Strike_R", "Defend_R", "Strike_G", "Defend_G"}:
+    if card.id not in {"Strike_R", "Defend_R", "Strike_G", "Defend_G", "Strike_B", "Defend_B"}:
         return 22
     return 14
 
@@ -131,7 +163,7 @@ def _exhaust_value(card: Card) -> int:
         return 35
     if cid == "Sentinel":
         return 0
-    if cid in {"Strike_R", "Defend_R", "Strike_G", "Defend_G"}:
+    if cid in {"Strike_R", "Defend_R", "Strike_G", "Defend_G", "Strike_B", "Defend_B"}:
         return 14 if not card.upgrades else 8
     if card.kind == "power":
         return -55
@@ -148,7 +180,7 @@ def _discard_value(card: Card) -> int:
         return 34
     if cid in {"Dazed", "AscendersBane", "Clumsy", "Slimed"}:
         return 20
-    if cid in {"Strike_R", "Defend_R", "Strike_G", "Defend_G"}:
+    if cid in {"Strike_R", "Defend_R", "Strike_G", "Defend_G", "Strike_B", "Defend_B"}:
         return 10
     if card.kind == "power" or cid in HIGH_VALUE_CARDS:
         return -18
@@ -186,6 +218,12 @@ class Resolution:
         self.attacks_played = state.attacks_played
         self.discarded_this_turn = state.discarded_this_turn
         self.kite_used = state.kite_used
+        self.orbs = list(state.orbs)
+        self.orb_slots = state.orb_slots
+        self.focus = state.focus
+        self.frost_channeled = state.frost_channeled
+        self.lightning_channeled = state.lightning_channeled
+        self.echo_used = state.echo_used
         self.pending = list(state.pending)
         self.opaque = state.opaque
         self.info_draws = state.info_draws
@@ -249,6 +287,12 @@ class Resolution:
             attacks_played=self.attacks_played,
             discarded_this_turn=self.discarded_this_turn,
             kite_used=self.kite_used,
+            orbs=tuple(self.orbs),
+            orb_slots=self.orb_slots,
+            focus=self.focus,
+            frost_channeled=self.frost_channeled,
+            lightning_channeled=self.lightning_channeled,
+            echo_used=self.echo_used,
         )
 
     def wait(self, why, *, opaque=False):
@@ -296,6 +340,134 @@ class Resolution:
     def gain_energy(self, amount):
         self.energy = min(99, self.energy + amount)
         self.trace.append(f"能量 +{amount}")
+
+    def _make_orb(self, kind: str, *, dark_evoke: int | None = None) -> Orb:
+        if kind == "Lightning":
+            return Orb("Lightning", max(0, 8 + self.focus), max(0, 3 + self.focus))
+        if kind == "Frost":
+            return Orb("Frost", max(0, 5 + self.focus), max(0, 2 + self.focus))
+        if kind == "Dark":
+            evoke = 6 if dark_evoke is None else dark_evoke
+            return Orb("Dark", evoke, max(0, 6 + self.focus))
+        return Orb("Plasma", 2, 1)
+
+    def _refresh_orbs(self):
+        updated = []
+        for orb in self.orbs:
+            if orb.kind == "Dark":
+                updated.append(self._make_orb("Dark", dark_evoke=orb.evoke))
+            else:
+                updated.append(self._make_orb(orb.kind))
+        self.orbs = updated
+
+    def gain_focus(self, amount: int):
+        if amount == 0:
+            return
+        if amount < 0 and self.buffs.get("Artifact", 0) > 0:
+            self._consume_player_artifact("失去集中")
+            return
+        old = self.focus
+        self.focus = min(999, max(-999, old + amount))
+        self._refresh_orbs()
+        self.trace.append(f"集中 {old} → {self.focus}")
+
+    def gain_orb_slots(self, delta: int):
+        if delta == 0:
+            return
+        old = self.orb_slots
+        self.orb_slots = min(10, max(0, old + delta))
+        if len(self.orbs) > self.orb_slots:
+            self.orbs = self.orbs[: self.orb_slots]
+        self.trace.append(f"充能球栏位 {old} → {self.orb_slots}")
+
+    def _orb_damage(self, i: int, base: int) -> int:
+        if base <= 0:
+            return 0
+        return base * 3 // 2 if self.enemies[i].lockon > 0 else base
+
+    def _fire_lightning(self, amount: int, *, end_of_turn: bool = False):
+        living = self.living()
+        if not living or amount <= 0:
+            return
+        if "Electro" in self.buffs:
+            for i in living:
+                self.deal(i, self._orb_damage(i, amount), normal=False)
+            self.trace.append(f"闪电全体 {amount} 伤害")
+            return
+        if len(living) == 1:
+            dmg = self._orb_damage(living[0], amount)
+            self.deal(living[0], dmg, normal=False)
+            self.trace.append(f"闪电 {dmg} 伤害")
+            return
+        locked = [i for i in living if self.enemies[i].lockon > 0]
+        if len(locked) == 1:
+            dmg = self._orb_damage(locked[0], amount)
+            self.deal(locked[0], dmg, normal=False)
+            self.trace.append(f"闪电锁定 {dmg} 伤害")
+            return
+        if end_of_turn:
+            self.setup += amount * 8
+        else:
+            self.wait(f"闪电充能球随机目标 {amount} 伤害", opaque=True)
+
+    def _trigger_orb_passive(self, idx: int, *, end_of_turn: bool = False):
+        if idx >= len(self.orbs):
+            return
+        orb = self.orbs[idx]
+        if orb.kind == "Lightning":
+            self._fire_lightning(orb.passive, end_of_turn=end_of_turn)
+        elif orb.kind == "Frost":
+            if "NoBlockPower" not in self.buffs and orb.passive > 0:
+                self.gain_block(orb.passive)
+        elif orb.kind == "Dark":
+            self.orbs[idx] = replace(orb, evoke=orb.evoke + orb.passive)
+
+    def evoke_orb(self, times: int = 1, *, remove: bool = True):
+        if not self.orbs or times <= 0:
+            self.trace.append("没有充能球可激发")
+            return None
+        orb = self.orbs[0]
+        for _ in range(times):
+            if orb.kind == "Lightning":
+                self._fire_lightning(orb.evoke, end_of_turn=False)
+            elif orb.kind == "Frost":
+                if "NoBlockPower" in self.buffs:
+                    self.trace.append("无法获得格挡")
+                else:
+                    self.gain_block(orb.evoke)
+            elif orb.kind == "Dark":
+                living = self.living()
+                if living:
+                    min_hp = min(self.enemies[i].hp for i in living)
+                    lowest = [i for i in living if self.enemies[i].hp == min_hp]
+                    if len(lowest) == 1:
+                        dmg = self._orb_damage(lowest[0], orb.evoke)
+                        self.deal(lowest[0], dmg, normal=False)
+                        self.trace.append(f"黑暗激发对最低血敌人造成 {dmg} 伤害")
+                    else:
+                        self.wait(
+                            f"黑暗充能球在并列最低血敌人中随机造成 {orb.evoke} 伤害",
+                            opaque=True,
+                        )
+            elif orb.kind == "Plasma":
+                self.gain_energy(orb.evoke)
+        if remove and self.orbs:
+            self.orbs.pop(0)
+        return orb
+
+    def channel_orb(self, kind: str, *, dark_evoke: int | None = None):
+        if self.orb_slots <= 0:
+            self.trace.append("没有充能球栏位，无法生成")
+            return
+        if len(self.orbs) >= self.orb_slots:
+            self.evoke_orb(1, remove=True)
+        self.orbs.append(self._make_orb(kind, dark_evoke=dark_evoke))
+        if kind == "Frost":
+            self.frost_channeled += 1
+        elif kind == "Lightning":
+            self.lightning_channeled += 1
+        label = {"Lightning": "闪电", "Frost": "冰霜", "Dark": "黑暗", "Plasma": "等离子"}[kind]
+        self.trace.append(f"生成 1 个{label}球")
 
     def _sync_red_skull(self):
         if not self.has_relic("Red Skull") or self.hp <= 0:
@@ -706,6 +878,7 @@ class Resolution:
             "temp_disarm": "本回合力量降低",
             "choke": "勒脖",
             "corpse_explosion": "尸爆",
+            "lockon": "跟踪锁定",
         }[kind]
         if e.artifact:
             self.enemies[i] = replace(e, artifact=e.artifact - 1, stripped=e.stripped + 1)
@@ -733,6 +906,8 @@ class Resolution:
             self.enemies[i] = replace(e, choked=e.choked + amount)
         elif kind == "corpse_explosion":
             self.enemies[i] = replace(e, corpse_explosion=e.corpse_explosion + amount)
+        elif kind == "lockon":
+            self.enemies[i] = replace(e, lockon=e.lockon + amount)
 
     def add_card(self, card):
         if len(self.hand) < 10:
@@ -801,6 +976,21 @@ class Resolution:
                 self.trace.append(f"下回合手牌加入 3 张{target.name}")
             else:
                 self.trace.append("没有其他手牌可夜魇")
+        elif kind == "recycle":
+            if self.hand:
+                target = chosen or self.hand[0]
+                self.hand.remove(target)
+                gained = (
+                    self.energy
+                    if target.rule.get("x_cost")
+                    else max(0, target.cost)
+                )
+                self.trace.append(f"回收消耗{target.name}")
+                self.exhaust(target, from_hand=True)
+                if gained > 0:
+                    self.gain_energy(gained)
+            else:
+                self.trace.append("没有其他手牌可回收")
         elif self.hand:
             if chosen or len(self.hand) == 1:
                 target = chosen or self.hand[0]
@@ -827,6 +1017,18 @@ class Resolution:
             else:
                 self.buffs["Wraith Form v2"] = self.buffs.get("Wraith Form v2", 0) - 1
                 self.trace.append("每回合末失去 1 敏捷")
+            return
+        if cid == "Biased Cognition":
+            if self.buffs.get("Artifact", 0) > 0:
+                self._consume_player_artifact("偏差认知每回合降集中")
+            else:
+                self.buffs["Bias"] = self.buffs.get("Bias", 0) + 1
+                self.trace.append("每回合开始失去 1 点集中")
+            return
+        if cid == "Echo Form":
+            self.buffs["Echo Form"] = self.buffs.get("Echo Form", 0) + amount
+            self.echo_used = self.buffs["Echo Form"]
+            self.trace.append("下回合起每回合首张牌打出两次")
             return
         self.buffs[key] = self.buffs.get(key, 0) + amount
         if cid == "Combust":
@@ -885,6 +1087,20 @@ class Resolution:
             hits = sum(1 for c in self.hand if c.kind == "skill")
         elif card.id == "Bane" and targets and self.enemies[targets[0]].poison > 0:
             hits = 2
+        elif card.id == "Barrage":
+            hits = len(self.orbs)
+        elif card.id == "Thunder Strike":
+            hits = self.lightning_channeled
+        elif card.id == "Blizzard":
+            if self.frost_channeled > 0:
+                base = self.frost_channeled * rule["per_frost"][level]
+            else:
+                base = card.base_damage
+        if rule.get("strip_block") and targets:
+            for i in targets:
+                if self.enemies[i].block > 0:
+                    self.enemies[i] = replace(self.enemies[i], block=0)
+                    self.trace.append(f"熔化移除 {self.enemies[i].name} 全部格挡")
         vigor = self.buffs.pop("Vigor", 0)
         if vigor:
             self.trace.append(f"活力 +{vigor}")
@@ -950,6 +1166,21 @@ class Resolution:
                     self.discard_card(c, from_hand=True)
         if card.id == "Glass Knife":
             self.trace.append("玻璃刀刃本场战斗基础伤害 -2")
+        if "claw_growth" in rule:
+            grow = rule["claw_growth"]
+            self.hand = [
+                replace(c, rampage=c.rampage + grow) if c.id == "Gash" else c
+                for c in self.hand
+            ]
+            self.setup += 18
+            self.trace.append(f"本战所有爪击伤害 +{grow}")
+        if rule.get("streamline"):
+            self.setup += 16
+            self.trace.append("精简改良本战耗能 -1")
+        if "kill_energy" in rule and targets:
+            for i in targets:
+                if not self.enemies[i].hp:
+                    self.gain_energy(rule["kill_energy"])
         self.attacks_played += 1
 
     def exhaust_group(self, all_cards=False, block=None):
@@ -1002,6 +1233,16 @@ class Resolution:
                     self.enemies[i] = replace(e, attack=e.attack + e.curiosity)
                     self.trace.append(f"{e.name} 好奇，力量 +{e.curiosity}")
                     self.refresh_intent(i)
+            # Defect Power synergies: Heatsink, Storm, Force Field cost reduction.
+            if self.buffs.get("Heatsink", 0) > 0 and card.id != "Heatsinks":
+                self.draw(self.buffs["Heatsink"])
+            if self.buffs.get("Storm", 0) > 0 and card.id != "Storm":
+                for _ in range(self.buffs["Storm"]):
+                    self.channel_orb("Lightning")
+            self.hand = [
+                replace(c, cost=max(0, c.cost - 1)) if c.id == "Force Field" else c
+                for c in self.hand
+            ]
         # Hex (Chosen) shuffles a Dazed into draw pile on non-Attack cards.
         if card.kind != "attack" and self.buffs.get("Hex", 0) > 0:
             self.setup -= 14 * self.buffs["Hex"]
@@ -1066,6 +1307,14 @@ class Resolution:
             )
         if "dexterity" in rule:
             self.gain_dexterity(rule["dexterity"][level])
+        if "focus" in rule:
+            self.gain_focus(rule["focus"][level])
+        if "orb_slots" in rule:
+            self.gain_orb_slots(rule["orb_slots"][level])
+        if "artifact" in rule:
+            art = rule["artifact"][level]
+            self.buffs["Artifact"] = self.buffs.get("Artifact", 0) + art
+            self.trace.append(f"人工制品 +{art}")
         if "spot" in rule:
             if self.enemies[target].hits:
                 self.gain_strength(rule["spot"][level])
@@ -1077,6 +1326,14 @@ class Resolution:
                 return
         if "energy" in rule:
             self.gain_energy(rule["energy"][level])
+        if rule.get("double_energy"):
+            self.gain_energy(self.energy)
+        if "aggregate" in rule:
+            gained = (self.draw_count or 0) // rule["aggregate"][level]
+            if gained > 0:
+                self.gain_energy(gained)
+            else:
+                self.trace.append("抽牌堆张数不足，汇集获得 0 能量")
         if "buff" in rule:
             self.activate(card)
         if "setup" in rule:
@@ -1090,18 +1347,47 @@ class Resolution:
             self.trace.append("加入两张伤口")
         if cid == "Entrench":
             self.gain_block(self.block)
+        if "auto_block" in rule:
+            if self.block == 0 and "NoBlockPower" not in self.buffs:
+                value = max(0, rule["auto_block"][level] + self.dexterity)
+                if self.state.frail:
+                    value = value * 3 // 4
+                self.gain_block(value)
+            else:
+                self.trace.append("已有格挡或无法格挡，自动护盾未触发")
+        if "x_block" in rule:
+            times = paid + (2 if self.has_relic("Chemical X") else 0)
+            if "NoBlockPower" in self.buffs:
+                self.trace.append("无法获得格挡")
+            elif times > 0:
+                per = max(0, rule["x_block"][level] + self.dexterity)
+                if self.state.frail:
+                    per = per * 3 // 4
+                for _ in range(times):
+                    self.gain_block(per)
+            else:
+                self.trace.append("硬化机体次数为 0")
         if "block" in rule:
             if "NoBlockPower" in self.buffs:
                 value = 0
                 self.trace.append("无法获得格挡")
             else:
-                value = max(0, rule["block"][level] + self.dexterity)
+                base_b = (
+                    (self.discard_count or 0) + (3 if level else 0)
+                    if rule.get("stack_block")
+                    else card.base_block
+                )
+                value = max(0, base_b + self.dexterity)
                 if self.state.frail:
                     value = value * 3 // 4
             if cid == "Second Wind":
                 self.exhaust_group(block=value)
             else:
                 self.gain_block(value)
+        if "next_energy_blue" in rule:
+            ne = rule["next_energy_blue"]
+            self.buffs["EnergizedBlue"] = self.buffs.get("EnergizedBlue", 0) + ne
+            self.trace.append(f"下回合能量 +{ne}")
         if "next_block" in rule:
             nb = max(0, rule["next_block"][level] + self.dexterity)
             if self.state.frail:
@@ -1131,11 +1417,121 @@ class Resolution:
             self.attack(card, targets, paid)
             if not self.hp:
                 return
-        for effect in ("weak", "vulnerable", "disarm", "temp_disarm", "choke"):
+        for effect in ("weak", "vulnerable", "disarm", "temp_disarm", "choke", "lockon"):
             if effect in rule:
                 for i in targets:
                     if self.enemies[i].hp:
                         self.debuff(i, effect, rule[effect][level])
+        if "eye_weak" in rule and target is not None and self.enemies[target].hp:
+            if self.enemies[target].hits:
+                self.debuff(target, "weak", rule["eye_weak"][level])
+            else:
+                self.trace.append("目标没有攻击意图，眼部攻击未附加虚弱")
+        if "channel" in rule:
+            orb_kind, orb_n = rule["channel"]
+            for _ in range(orb_n):
+                self.channel_orb(orb_kind)
+            if cid == "Darkness" and level:
+                for idx, orb in enumerate(self.orbs):
+                    if orb.kind == "Dark":
+                        self._trigger_orb_passive(idx, end_of_turn=False)
+                self.trace.append("漆黑+触发所有黑暗球蓄力")
+        if "channel_pair" in rule:
+            orb_kind = rule["channel_pair"][0]
+            orb_n = rule["channel_pair"][1 + level]
+            for _ in range(orb_n):
+                self.channel_orb(orb_kind)
+        if rule.get("chill"):
+            for _ in range(len(self.living())):
+                self.channel_orb("Frost")
+        if rule.get("rainbow"):
+            for orb_kind in ("Lightning", "Frost", "Dark"):
+                self.channel_orb(orb_kind)
+        if rule.get("tempest"):
+            n = paid + (2 if self.has_relic("Chemical X") else 0) + level
+            if n > 0:
+                for _ in range(n):
+                    self.channel_orb("Lightning")
+            else:
+                self.trace.append("暴风雨生成 0 个闪电球")
+        if "random_orbs" in rule:
+            n = rule["random_orbs"][level]
+            if self.orb_slots > 0 and not self.suppress_info:
+                self.wait(f"生成 {n} 个随机充能球")
+                self.info_bonus += 42 * n
+            elif self.orb_slots <= 0:
+                self.trace.append("没有充能球栏位")
+        if "evoke" in rule:
+            self.evoke_orb(rule["evoke"][level], remove=True)
+        if rule.get("multicast"):
+            times = paid + (2 if self.has_relic("Chemical X") else 0) + level
+            self.evoke_orb(times, remove=True)
+        if rule.get("recursion"):
+            if self.orbs:
+                first_orb = self.orbs[0]
+                self.evoke_orb(1, remove=True)
+                self.channel_orb(
+                    first_orb.kind,
+                    dark_evoke=first_orb.evoke if first_orb.kind == "Dark" else None,
+                )
+            else:
+                self.trace.append("没有充能球可递归")
+        if rule.get("fission"):
+            n = len(self.orbs)
+            if n > 0:
+                if level:
+                    for _ in range(n):
+                        self.evoke_orb(1, remove=True)
+                else:
+                    self.orbs.clear()
+                    self.trace.append(f"移除 {n} 个充能球")
+                self.gain_energy(n)
+                self.draw(n)
+            else:
+                self.trace.append("没有充能球可裂变")
+        if rule.get("compile_draw"):
+            distinct = len({o.kind for o in self.orbs})
+            if distinct > 0:
+                self.draw(distinct)
+        if "ftl" in rule:
+            if (self.cards_played or 0) <= rule["ftl"][level]:
+                self.draw(1)
+        if cid == "All For One" and self.discard_count != 0 and not self.suppress_info:
+            self.wait("从弃牌堆取回所有 0 费牌")
+            self.info_bonus += 55 + 8 * min(self.energy, 3)
+        if rule.get("hologram") and self.discard_count != 0 and not self.suppress_info:
+            self.wait("从弃牌堆选择 1 张牌入手")
+            self.info_bonus += 48 + 10 * min(self.energy, 3)
+        if "seek" in rule:
+            n = rule["seek"][level]
+            if self.draw_count == 0:
+                self.trace.append("抽牌堆为空，无法搜寻")
+            elif not self.suppress_info:
+                self.wait(f"从抽牌堆检索 {n} 张牌")
+                self.info_bonus += 95 * n + 14 * min(self.energy, 4)
+        if rule.get("white_noise") and not self.suppress_info:
+            self.wait("生成本回合零费的随机能力牌")
+            self.info_bonus += 78 + 6 * min(self.energy, 4)
+        if "reboot" in rule:
+            n = rule["reboot"][level]
+            moved = len(self.hand) + (self.discard_count or 0)
+            self.hand.clear()
+            if self.draw_count is not None:
+                self.draw_count += moved
+            if self.discard_count is not None:
+                self.discard_count = 0
+            self.trace.append(f"重洗牌堆并抽 {n} 张")
+            self.draw(n)
+        if rule.get("discard_burn"):
+            self.trace.append("弃牌堆加入 1 张灼伤")
+            self.setup -= 16
+            if self.discard_count is not None:
+                self.discard_count += 1
+        if rule.get("discard_void"):
+            self.trace.append("弃牌堆加入 1 张虚空")
+            self.setup -= 18
+            if self.discard_count is not None:
+                self.discard_count += 1
         if "poison" in rule:
             for i in targets:
                 if self.enemies[i].hp:
@@ -1339,12 +1735,18 @@ class Resolution:
         ]
         chosen = next((c for c in self.hand if c.slot == choice), None)
         twice_label = None
-        if card.kind == "attack" and self.buffs.get("Double Tap", 0) > 0:
+        if self.echo_used < self.buffs.get("Echo Form", 0):
+            self.echo_used += 1
+            twice_label = "回响形态"
+        elif card.kind == "attack" and self.buffs.get("Double Tap", 0) > 0:
             self.buffs["Double Tap"] -= 1
             twice_label = "双发"
         elif card.kind == "skill" and self.buffs.get("Burst", 0) > 0:
             self.buffs["Burst"] -= 1
             twice_label = "爆发"
+        elif card.kind == "power" and self.buffs.get("Amplify", 0) > 0:
+            self.buffs["Amplify"] -= 1
+            twice_label = "增幅"
         elif self.buffs.get("DuplicationPower", 0) > 0:
             self.buffs["DuplicationPower"] -= 1
             twice_label = "复制药水"
@@ -1377,8 +1779,17 @@ class Resolution:
             if rule_exhausts(card, self.buffs, self.relics):
                 self.trace.append("消耗")
                 self.exhaust(card)
-            elif card.kind != "power" and self.discard_count is not None:
-                self.discard_count += 1
+            elif card.kind != "power":
+                if self.buffs.get("Rebound", 0) > 0 and card.id != "Rebound":
+                    self.buffs["Rebound"] -= 1
+                    if self.buffs["Rebound"] <= 0:
+                        self.buffs.pop("Rebound", None)
+                    if self.draw_count is not None:
+                        self.draw_count += 1
+                    self.setup += 14
+                    self.trace.append(f"弹回将{card.name}置顶抽牌堆")
+                elif self.discard_count is not None:
+                    self.discard_count += 1
             self.resolve_block_triggers()
         if not self.living() and self.hp > 0:
             # A deterministic kill ends combat before a subsequent draw matters.
@@ -1491,6 +1902,16 @@ class Resolution:
                 self.buffs.get("IntangiblePlayer", 0) + potency
             )
             self.trace.append(f"无实体 +{potency}")
+        elif kind == "focus":
+            self.gain_focus(potency)
+        elif kind == "orb_slots":
+            self.gain_orb_slots(potency)
+        elif kind == "dark_orbs":
+            if self.orb_slots > 0:
+                for _ in range(self.orb_slots * max(1, potency)):
+                    self.channel_orb("Dark")
+            else:
+                self.trace.append("没有充能球栏位")
         self.resolve_block_triggers()
         if not self.living() and self.hp > 0:
             self.pending.clear()
@@ -1502,13 +1923,21 @@ class Resolution:
     def end_turn(self):
         if self.hp <= 0 or not self.living():
             return 0
-        # Orichalcum fires before Metallicize and Plated Armor if current block is 0.
+        # Orichalcum fires before Metallicize, Plated Armor, and Frost Orbs if current block is 0.
         if self.block == 0 and self.has_relic("Orichalcum"):
             self.gain_block(6)
         if "Metallicize" in self.buffs:
             self.gain_block(self.buffs["Metallicize"])
         if "Plated Armor" in self.buffs:
             self.gain_block(self.buffs["Plated Armor"])
+        # Defect End-of-Turn Orb Passives (Gold-Plated Cables triggers rightmost orb twice).
+        if self.orbs:
+            if self.has_relic("Cables"):
+                self._trigger_orb_passive(0, end_of_turn=True)
+            for idx in range(len(self.orbs)):
+                self._trigger_orb_passive(idx, end_of_turn=True)
+        if self.has_relic("FrozenCore") and len(self.orbs) < self.orb_slots:
+            self.channel_orb("Frost")
         if "Regeneration" in self.buffs:
             self.heal_hp(self.buffs["Regeneration"])
         if "Combust" in self.buffs and self.living():
@@ -1526,7 +1955,9 @@ class Resolution:
                     return 0
         burn = 0
         for c in self.hand:
-            if c.rule.get("ethereal"):
+            if c.rule.get("ethereal") or (
+                c.rule.get("ethereal_base") and not c.level
+            ):
                 self.exhaust(c, ending=True)
             if "burn" in c.rule:
                 burn += c.rule["burn"][c.level]

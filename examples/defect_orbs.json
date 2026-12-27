@@ -1,0 +1,50 @@
+{
+  "run": "example-defect-orbs",
+  "character": "DEFECT",
+  "act": 1,
+  "floor": 11,
+  "turn": 2,
+  "ascension": 0,
+  "draw_count": 8,
+  "discard_count": 3,
+  "exhume_count": 0,
+  "strike_count": 4,
+  "cards_played": 0,
+  "orb_slots": 3,
+  "orbs": [
+    {"id": "Dark", "evoke": 18, "passive": 6},
+    {"id": "Frost", "evoke": 5, "passive": 2}
+  ],
+  "frost_channeled": 1,
+  "lightning_channeled": 1,
+  "player": {
+    "hp": 64,
+    "max_hp": 75,
+    "energy": 3,
+    "block": 0,
+    "powers": {}
+  },
+  "relics": [
+    {"id": "Cracked Core", "counter": -1}
+  ],
+  "hand": [
+    {"id": "Dualcast", "cost": 1, "upgrades": 0},
+    {"id": "Defragment", "cost": 1, "upgrades": 1},
+    {"id": "Glacier", "cost": 2, "upgrades": 0},
+    {"id": "Strike_B", "cost": 1, "upgrades": 0}
+  ],
+  "enemies": [
+    {
+      "id": "Cultist",
+      "name": "邪教徒",
+      "hp": 34,
+      "max_hp": 50,
+      "block": 0,
+      "intent": "ATTACK",
+      "damage": 16,
+      "hits": 1,
+      "attack_base": 16,
+      "powers": {}
+    }
+  ]
+}

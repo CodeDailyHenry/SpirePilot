@@ -15,6 +15,7 @@ import com.megacrit.cardcrawl.core.CardCrawlGame;
 import com.megacrit.cardcrawl.core.Settings;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.monsters.AbstractMonster;
+import com.megacrit.cardcrawl.orbs.AbstractOrb;
 import com.megacrit.cardcrawl.potions.AbstractPotion;
 import com.megacrit.cardcrawl.potions.PotionSlot;
 import com.megacrit.cardcrawl.powers.AbstractPower;
@@ -45,7 +46,7 @@ public final class Collector implements PostUpdateSubscriber {
     private boolean loggedError;
 
     public static void initialize() {
-        DebugLog.log("INIT SpirePilot Mod v0.4.2");
+        DebugLog.log("INIT SpirePilot Mod v0.4.3");
         Collector collector = new Collector();
         BaseMod.subscribe(collector);
         BaseMod.subscribe(collector.hud);
@@ -395,6 +396,32 @@ public final class Collector implements PostUpdateSubscriber {
         }
         obj.addProperty("attacks_played", attacksPlayed);
         obj.addProperty("discarded_this_turn", GameActionManager.totalDiscardedThisTurn);
+        if (player.maxOrbs > 0 || (player.orbs != null && !player.orbs.isEmpty())) {
+            obj.addProperty("orb_slots", player.maxOrbs);
+            JsonArray orbs = new JsonArray();
+            if (player.orbs != null) {
+                for (AbstractOrb orb : player.orbs) {
+                    if (orb == null || "Empty".equals(orb.ID)) continue;
+                    JsonObject o = new JsonObject();
+                    o.addProperty("id", orb.ID);
+                    o.addProperty("evoke", orb.evokeAmount);
+                    o.addProperty("passive", orb.passiveAmount);
+                    orbs.add(o);
+                }
+            }
+            obj.add("orbs", orbs);
+        }
+        if (AbstractDungeon.actionManager.orbsChanneledThisCombat != null) {
+            int frostChanneled = 0;
+            int lightningChanneled = 0;
+            for (AbstractOrb orb : AbstractDungeon.actionManager.orbsChanneledThisCombat) {
+                if (orb == null) continue;
+                if ("Frost".equals(orb.ID)) frostChanneled++;
+                else if ("Lightning".equals(orb.ID)) lightningChanneled++;
+            }
+            if (frostChanneled > 0) obj.addProperty("frost_channeled", frostChanneled);
+            if (lightningChanneled > 0) obj.addProperty("lightning_channeled", lightningChanneled);
+        }
 
         JsonArray potions = new JsonArray();
         for (int i = 0; i < player.potions.size(); i++) {

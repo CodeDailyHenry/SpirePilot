@@ -175,6 +175,12 @@ SHOP_RELICS = {
     "The Specimen": (90, "中毒敌人死亡后毒层转移给存活目标，大幅提升毒流清群怪能力。"),
     "TwistedFunnel": (88, "开战全体 4 层毒，直接破人工制品并启动毒系协同。"),
     "Ninja Scroll": (84, "开局手牌增加 3 张小刀，配合精准/手里剑爆发强。"),
+    # Defect class relics
+    "DataDisk": (96, "开战永久 +1 集中，对所有冰/雷/暗球都有极高增益。"),
+    "Cables": (94, "最右侧充能球被动额外触发一次，配合循环/黑暗/冰霜极强。"),
+    "Emotion Chip": (86, "上回合掉血则下回合触发全部充能球被动，提升抗压能力。"),
+    "Runic Capacitor": (95, "开战额外 +3 充能球栏位，球流与耗尽体系顶配遗物。"),
+    "Symbiotic Virus": (88, "开战生成 1 个黑暗球，显著提升精英与首领爆发。"),
 }
 
 SHOP_POTIONS = {
@@ -209,6 +215,10 @@ SHOP_POTIONS = {
     "Poison Potion": (66, "直接给予 6 层中毒，精英与首领战持续伤害极高。"),
     "CunningPotion": (67, "生成 3 张升级小刀+，爆发与清小怪都非常灵活。"),
     "GhostInAJar": (76, "获得 1 层无实体，硬抗致命爆发的顶级保命药水。"),
+    # Defect class potions
+    "FocusPotion": (72, "本场永久 +2 集中，精英与首领战的球流核心药水。"),
+    "PotionOfCapacity": (66, "本场增加 2 个充能球栏位，长战显著提升球流上限。"),
+    "EssenceOfDarkness": (70, "每个球位生成 1 个黑暗球，配合激发爆发伤害惊人。"),
 }
 
 BOSS_RELICS = {
@@ -238,6 +248,10 @@ BOSS_RELICS = {
     "Ring of the Serpent": (84, "替换蛇之戒指，改为每回合额外多抽 1 张，长战续航稳定。"),
     "WristBlade": (88, "所有零费攻击伤害 +4，小刀与零费攻击体系爆发极高。"),
     "HoveringKite": (86, "每回合首次弃牌获得 1 能量，有杂技/早有准备/必备工具时近似免费能量遗物。"),
+    # Defect boss relics
+    "FrozenCore": (84, "替换裂损核心，每回合末有空球位自动生成冰霜球，长战防线稳固。"),
+    "Inserter": (90, "每 2 回合获得 1 个充能球栏位，搭配耗尽/集中上限极高。"),
+    "Nuclear Battery": (92, "开战生成 1 个等离子球（每回合 +1 能量且可激发爆发），几乎无副作用。"),
 }
 
 
@@ -273,6 +287,12 @@ def _boss_relic(kind, obj, ratio, plan, relics):
     if rid == "HoveringKite" and "discard" in plan.focus:
         score += 10
         text += "与现有弃牌体系契合，可稳定每回合产 1 能量。"
+    if rid == "Inserter" and ("frost" in plan.focus or plan.copies["Consume"]):
+        score += 10
+        text += "与冰霜集中或耗尽高度契合，持续扩展球位上限。"
+    if rid == "FrozenCore" and "frost" in plan.focus:
+        score += 8
+        text += "完美契合冰霜体系，持续补足防御。"
     return score, text
 
 

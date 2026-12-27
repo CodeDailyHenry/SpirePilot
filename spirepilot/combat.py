@@ -212,6 +212,25 @@ def _long_term_setup(state: State, turn: Resolution, incoming: int, damage: int)
     dex_loss = turn.buffs.get("DexLoss", 0) - init_buffs.get("DexLoss", 0)
     perm_dex = (turn.dexterity - dex_loss) - state.initial_dexterity
     setup += perm_dex * (165 if long_fight and perm_dex > 0 else 30)
+    # Defect Focus, Orb Slots, and active Orbs valuation.
+    focus_delta = turn.focus - state.initial_focus
+    if focus_delta != 0:
+        orb_factor = 1 + len(turn.orbs)
+        setup += focus_delta * (
+            (55 if long_fight else 30) + orb_factor * 14
+        )
+    slot_delta = turn.orb_slots - state.orb_slots
+    if slot_delta != 0:
+        setup += slot_delta * (45 if long_fight else 24)
+    for orb in turn.orbs:
+        if orb.kind == "Frost":
+            setup += orb.passive * 10
+        elif orb.kind == "Lightning":
+            setup += orb.passive * 6
+        elif orb.kind == "Dark":
+            setup += orb.evoke * 5 + orb.passive * 4
+        elif orb.kind == "Plasma":
+            setup += 55
 
     # Surviving enemies: permanent disarm, stripped artifact, split HP reduction, carry debuffs, poison.
     for i, e in enumerate(turn.enemies):
@@ -306,10 +325,38 @@ def _long_term_setup(state: State, turn: Resolution, incoming: int, damage: int)
             setup += delta * 68
         elif key == "Next Turn Block":
             setup += min(delta, 40) * 14
-        elif key == "Energized":
+        elif key == "Energized" or key == "EnergizedBlue":
             setup += min(delta, 6) * 42
         elif key == "Draw Card":
             setup += min(delta, 6) * 32
+        # Defect long-term powers
+        elif key == "Echo Form":
+            setup += delta * (185 if long_fight else 120)
+        elif key == "Electro":
+            setup += 120 if len(turn.living()) > 1 else 45
+        elif key == "Loop":
+            setup += delta * (78 if long_fight else 48)
+        elif key == "Creative AI":
+            setup += delta * (115 if long_fight else 50)
+        elif key == "Heatsink":
+            setup += delta * (68 if long_fight else 38)
+        elif key == "Storm":
+            setup += delta * (60 if long_fight else 32)
+        elif key == "StaticDischarge":
+            setup += delta * (55 if long_fight else 28)
+        elif key == "Hello":
+            setup += delta * 28
+        elif key == "Draw":
+            setup += delta * (75 if long_fight else 42)
+        elif key == "Buffer":
+            setup += delta * (120 if long_fight else 90)
+        elif key == "Repair":
+            missing = max(0, turn.maximum - end_hp)
+            setup += min(delta, missing + 4) * 26
+        elif key == "Equilibrium":
+            setup += min(len(turn.hand), 5) * 14
+        elif key == "Bias":
+            setup -= delta * (45 if long_fight else 18)
 
     # Retained block into next turn.
     spare_block = max(0, turn.block - incoming)
@@ -353,11 +400,13 @@ def finish(state: State) -> Outcome:
 
 
 def _post_combat_heal(state: State) -> int:
+    heal = 0
     if state.has_relic("Black Blood"):
-        return 12
-    if state.has_relic("Burning Blood"):
-        return 6
-    return 0
+        heal += 12
+    elif state.has_relic("Burning Blood"):
+        heal += 6
+    heal += dict(state.buffs).get("Repair", 0)
+    return heal
 
 
 def tactical_score(state: State, o: Outcome, explore: int = 0) -> int:
@@ -548,6 +597,7 @@ def search(
                     c.cost,
                     c.upgrades,
                     c.rampage,
+                    c.extra_block,
                     action.target,
                     action.choice,
                 )
@@ -617,6 +667,7 @@ def search(
                     card.cost,
                     card.upgrades,
                     card.rampage,
+                    card.extra_block,
                     action.target,
                     action.choice,
                 )

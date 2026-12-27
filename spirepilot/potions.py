@@ -68,6 +68,10 @@ POTIONS = {
     "Poison Potion": PotionRule("毒药水", "one", "poison", 440, 340),
     "CunningPotion": PotionRule("狡诈药水", "self", "cunning", 450, 350),
     "GhostInAJar": PotionRule("罐装幽灵", "self", "intangible", 580, 320),
+    # Defect class potions (verified via desktop-1.0.jar)
+    "FocusPotion": PotionRule("集中药水", "self", "focus", 540, 310),
+    "PotionOfCapacity": PotionRule("扩容药水", "self", "orb_slots", 500, 320),
+    "EssenceOfDarkness": PotionRule("暗之精华", "self", "dark_orbs", 540, 310),
 }
 
 

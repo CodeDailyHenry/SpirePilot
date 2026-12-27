@@ -171,7 +171,7 @@ def test_event_does_not_guess_unrecognized_or_modded_options():
 @pytest.mark.parametrize(
     "alter",
     [
-        lambda s: s.update(character="DEFECT"),
+        lambda s: s.update(character="UNKNOWN_MOD_CHAR"),
         lambda s: s.update(act=4),
         lambda s: s.update(options=[]),
         lambda s: s["options"][0].update(enabled="true"),

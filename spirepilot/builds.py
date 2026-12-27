@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
+from .defect import RULES as DEFECT_RULES
 from .ironclad import RULES as IRONCLAD_RULES
 from .model import CARDS, _number, _text
 from .silent import RULES as SILENT_RULES
@@ -15,14 +16,19 @@ FOCUSES = {
     "poison": "中毒",
     "shiv": "小刀",
     "discard": "弃牌",
+    "frost": "冰霜集中",
+    "lightning": "雷电能力",
+    "claw": "零费爪击",
 }
 CHARACTER_FOCUSES = {
     "IRONCLAD": ("strength", "exhaust", "block"),
     "THE_SILENT": ("poison", "shiv", "discard"),
+    "DEFECT": ("frost", "lightning", "claw"),
 }
 CHARACTER_RULES = {
     "IRONCLAD": IRONCLAD_RULES,
     "THE_SILENT": SILENT_RULES,
+    "DEFECT": DEFECT_RULES,
 }
 RULES = IRONCLAD_RULES
 
@@ -35,6 +41,10 @@ THEMES = {
     "poison": {"poison_src", "poison_payoff"},
     "shiv": {"shiv_gen", "shiv_payoff"},
     "discard": {"disc_out", "disc_payoff"},
+    # Defect
+    "frost": {"frost_src", "focus_src", "frost_payoff"},
+    "lightning": {"light_src", "light_payoff", "power_payoff"},
+    "claw": {"zero_atk", "claw_payoff"},
 }
 RELIC_ROLES_BY_CHAR = {
     "IRONCLAD": {
@@ -56,6 +66,17 @@ RELIC_ROLES_BY_CHAR = {
         "Tough Bandages": ("disc_payoff", "坚韧绷带"),
         "Tingsha": ("disc_payoff", "铜钹"),
         "HoveringKite": ("disc_payoff", "悬浮风筝"),
+    },
+    "DEFECT": {
+        "DataDisk": ("focus_src", "数据磁盘"),
+        "Cables": ("frost_payoff", "镀金缆线"),
+        "Runic Capacitor": ("focus_src", "符文电容"),
+        "Inserter": ("focus_src", "插入器"),
+        "FrozenCore": ("frost_src", "冰冻核心"),
+        "Mummified Hand": ("power_payoff", "木乃伊之手"),
+        "Shuriken": ("claw_payoff", "手里剑"),
+        "Kunai": ("claw_payoff", "苦无"),
+        "Ornamental Fan": ("claw_payoff", "折扇"),
     },
 }
 RELIC_ROLES = RELIC_ROLES_BY_CHAR["IRONCLAD"]
@@ -98,6 +119,9 @@ def roles_of(cid, level, character="IRONCLAD"):
             roles.add("draw")
     elif character == "THE_SILENT":
         if level and cid == "Calculated Gamble":
+            roles.discard("once")
+    elif character == "DEFECT":
+        if level and cid in {"Hologram", "Rainbow"}:
             roles.discard("once")
     return roles
 
@@ -171,6 +195,18 @@ class Plan:
                 "shiv": evidence(n["shiv_gen"], n["shiv_payoff"]),
                 "discard": evidence(n["disc_out"], n["disc_payoff"]),
             }
+        elif character == "DEFECT":
+            self.support = {
+                "frost": evidence(
+                    n["frost_src"] + n["focus_src"],
+                    n["focus_src"] + n["frost_payoff"],
+                ),
+                "lightning": evidence(
+                    n["light_src"],
+                    n["light_payoff"] + n["power_payoff"],
+                ),
+                "claw": evidence(n["zero_atk"], n["claw_payoff"]),
+            }
         else:
             self.support = {k: 0 for k in self.allowed_focuses}
 
@@ -213,6 +249,9 @@ class Plan:
             "poison": ("poison_src", "poison_payoff"),
             "shiv": ("shiv_gen", "shiv_payoff"),
             "discard": ("disc_out", "disc_payoff"),
+            "frost": ("frost_src", "focus_src", "frost_payoff"),
+            "lightning": ("light_src", "light_payoff", "power_payoff"),
+            "claw": ("zero_atk", "claw_payoff"),
         }
         groups = []
         keep = False
@@ -223,6 +262,8 @@ class Plan:
         if not groups:
             if self.character == "THE_SILENT":
                 seeds = self.components("poison_src", "shiv_gen", "disc_payoff", "shiv_payoff")
+            elif self.character == "DEFECT":
+                seeds = self.components("focus_src", "frost_src", "light_src", "claw_payoff")
             else:
                 seeds = self.components("source", "payoff", "store", "multi", "burn")
             groups.append("方向未定 · " + (seeds or "先补基础能力"))
@@ -241,6 +282,13 @@ class Plan:
                 missing.append("小刀来源")
             if "discard" in self.focus and not self.count["disc_payoff"]:
                 missing.append("弃牌收益")
+        elif self.character == "DEFECT":
+            if "frost" in self.focus and not self.count["focus_src"]:
+                missing.append("集中/栏位")
+            if "lightning" in self.focus and not self.count["light_payoff"] and not self.count["power_payoff"]:
+                missing.append("雷电/能力收益")
+            if "claw" in self.focus and not self.count["claw_payoff"]:
+                missing.append("零费回收核心")
         gaps = "、".join(missing) or "基础能力齐备，注意精简"
         message = (
             (self.pivot + "\n" if self.pivot else "")
@@ -277,6 +325,28 @@ class Plan:
                 return -12, "主动弃牌手段不足，容易卡手。"
             if "disc_out" in roles and n["disc_payoff"]:
                 return 20, f"弃牌可触发{self.components('disc_payoff')}。"
+            return 0, ""
+        if self.character == "DEFECT":
+            if "focus_src" in roles and (n["frost_src"] or n["light_src"]):
+                return 28, f"集中与栏位直接放大{self.components('frost_src', 'light_src')}收益。"
+            if "frost_payoff" in roles:
+                if n["frost_src"] or n["focus_src"]:
+                    return 26, f"配合{self.components('frost_src', 'focus_src')}扩大冰霜/黑暗收益。"
+                return -10, "缺少足够冰霜球或集中支撑，单拿偏慢。"
+            if "frost_src" in roles and n["focus_src"]:
+                return 24, f"配合{self.components('focus_src')}构筑极稳防线。"
+            if "power_payoff" in roles and (n["focus_src"] or n["light_src"] or n["power_payoff"]):
+                return 24, f"与{self.components('focus_src', 'light_src', 'power_payoff')}形成能力联动。"
+            if "light_payoff" in roles:
+                if n["light_src"] >= 2:
+                    return 28, f"配合{self.components('light_src')}放大雷球输出。"
+                return -10, "闪电球来源不足，暂时难发挥。"
+            if "claw_payoff" in roles:
+                if n["zero_atk"] >= 2:
+                    return 30, f"配合{self.components('zero_atk')}高频打零费循环。"
+                return -10, "零费牌密度不足，单拿收益有限。"
+            if "zero_atk" in roles and n["claw_payoff"]:
+                return 24, f"零费牌可直接被{self.components('claw_payoff')}回收或强化。"
             return 0, ""
 
         # Ironclad synergy rules
@@ -395,16 +465,16 @@ class Plan:
             elif needed:
                 score += 8
                 reason += "补足" + "、".join(needed) + "。"
-            elif "starter" in roles and cid not in {"Bash", "Neutralize"}:
+            elif "starter" in roles and cid not in {"Bash", "Neutralize", "Zap", "Dualcast"}:
                 reason += "基础牌提升有限。"
             return score, reason
         if matches:
             return None, f"保留{focus}核心，永久移出会削弱现有配合。"
-        if cid in {"Strike_R", "Strike_G"}:
+        if cid in {"Strike_R", "Strike_G", "Strike_B"}:
             if cid == "Strike_R" and self.copies["Perfected Strike"]:
                 return 45, "删打击会降低完美打击的伤害，谨慎精简。"
             return 85 - 10 * level, "精简基础打击，提高关键牌上手率。"
-        if cid in {"Defend_R", "Defend_G"}:
+        if cid in {"Defend_R", "Defend_G", "Defend_B"}:
             if "defense" in self.gaps:
                 return 54, "仍缺防守，移除后要补格挡。"
             return 72 - 10 * level, "已有其他防守，可精简基础牌。"

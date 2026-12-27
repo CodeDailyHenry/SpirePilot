@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from spirepilot.combat import search
+from spirepilot.defect import RULES as DEFECT_RULES
 from spirepilot.ironclad import RULES
 from spirepilot.model import CARDS, ENEMIES, RELICS, parse_state
 from spirepilot.planning import BOSS_RELICS, NEOW, SHOP_POTIONS, SHOP_RELICS
@@ -213,6 +214,35 @@ def test_selection_ids_match_installed_silent_cards():
     assert ids == set(SILENT_RULES)
     assert ids == {cid for cid, rule in CARDS.items() if rule.get("color") == "green"}
     assert "Shiv" in CARDS
+
+
+def test_selection_ids_match_installed_defect_cards():
+    """Verify all 75 blue Defect cards against desktop-1.0.jar (excluding deprecated Impulse)."""
+    javap = Path(os.environ.get("JAVA_HOME", "")) / "bin/javap.exe"
+    game = (
+        Path(os.environ.get("STEAMAPPS", "D:/steam/steamapps"))
+        / "common/SlayTheSpire/desktop-1.0.jar"
+    )
+    if not (javap.is_file() and game.is_file()):
+        pytest.skip("Needs the Steam game and JDK javap to check card IDs")
+    with zipfile.ZipFile(game) as jar:
+        classes = [
+            name[:-6].replace("/", ".")
+            for name in jar.namelist()
+            if name.startswith("com/megacrit/cardcrawl/cards/blue/")
+            and name.endswith(".class")
+            and "$" not in name
+        ]
+    output = subprocess.check_output(
+        [javap, "-constants", "-classpath", game, *classes], timeout=30
+    )
+    ids = {
+        cid.decode("ascii")
+        for cid in re.findall(rb'String ID = "([^"]+)";', output)
+    } - {"Impulse"}
+    assert len(ids) == 75
+    assert ids == set(DEFECT_RULES)
+    assert ids == {cid for cid, rule in CARDS.items() if rule.get("color") == "blue"}
 
 
 def test_act1_to_act3_constants_match_installed_game_jar():
