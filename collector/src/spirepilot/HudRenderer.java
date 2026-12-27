@@ -93,6 +93,8 @@ final class HudRenderer implements PostRenderSubscriber {
                 }
                 if (canHighlightCombat && "ok".equals(str(resp, "status"))) {
                     renderCombatHighlight(sb, cat, resp);
+                } else if (!combatReady && "ok".equals(str(resp, "status"))) {
+                    renderChoiceHighlight(sb, cat, resp);
                 }
                 renderSidePanel(sb, resp);
             } else if (statusBanner != null && !statusBanner.isEmpty()) {
@@ -149,6 +151,26 @@ final class HudRenderer implements PostRenderSubscriber {
                         "★ 结束回合", GOLD);
             }
         }
+    }
+
+    private void renderChoiceHighlight(SpriteBatch sb, ActionCatalog cat, JsonObject resp) {
+        if (!resp.has("ranked") || !resp.get("ranked").isJsonArray()) return;
+        JsonArray ranked = resp.getAsJsonArray("ranked");
+        if (ranked.size() == 0) return;
+        JsonObject top = ranked.get(0).getAsJsonObject();
+        ActionCatalog.Binding b = cat.get(str(top, "action_id"));
+        if (b == null || !b.isStillValid()) return;
+        Hitbox hb = null;
+        if (b.mapNode != null) hb = b.mapNode.hb;
+        else if (b.rewardItem != null) hb = b.rewardItem.hb;
+        else if (b.card != null) hb = b.card.hb;
+        else if (b.campfireOption != null) hb = b.campfireOption.hb;
+        else if (b.dialogButton != null) hb = b.dialogButton.hb;
+        else if (b.bossRelic != null) hb = b.bossRelic.hb;
+        if (hb == null) return;
+        float pulse = 0.65f + 0.35f * (float) Math.sin(pulseTime * 5.0f);
+        drawBoxOutline(sb, hb, new Color(1.0f, 0.84f, 0.25f, pulse), 4.0f * Settings.scale);
+        drawTag(sb, hb.cX, hb.y + hb.height + 16f * Settings.scale, "★ 推荐选择", GOLD);
     }
 
     private void renderSidePanel(SpriteBatch sb, JsonObject resp) {
@@ -215,7 +237,7 @@ final class HudRenderer implements PostRenderSubscriber {
         }
 
         FontHelper.renderFontLeftTopAligned(sb, FontHelper.tipBodyFont,
-                "F7 演练 · F8 隐藏 · F9 单步 · F10 自动", x + pad, curY, MUTED);
+                "F7 演练 · F8 隐藏 · F9 单步 · F10 战斗 · F11 整章", x + pad, curY, MUTED);
     }
 
     private void renderHiddenBadge(SpriteBatch sb) {

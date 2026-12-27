@@ -82,6 +82,11 @@ class Result:
 def cost(state, card):
     if card.rule.get("x_cost"):
         return state.energy
+    if card.rule.get("unplayable"):
+        if card.rule.get("status") and state.has_relic("Medical Kit"):
+            return 0
+        if card.rule.get("curse") and state.has_relic("Blue Candle"):
+            return 0
     if card.kind == "skill" and "Corruption" in dict(state.buffs):
         return 0
     return card.cost
@@ -99,11 +104,22 @@ def legal(
     normality_locked = (
         any(c.id == "Normality" for c in state.hand) and (state.cards_played or 0) >= 3
     )
+    choker_locked = (
+        state.has_relic("Velvet Choker") and (state.cards_played or 0) >= 6
+    )
     buffs = dict(state.buffs)
     entangled = "Entangled" in buffs
-    if not normality_locked:
+    med_kit = state.has_relic("Medical Kit")
+    blue_candle = state.has_relic("Blue Candle")
+    if not normality_locked and not choker_locked:
         for card in state.hand:
-            if card.rule.get("unplayable") or cost(state, card) > state.energy:
+            playable_unplayable = card.rule.get("unplayable") and (
+                (card.rule.get("status") and med_kit)
+                or (card.rule.get("curse") and blue_candle)
+            )
+            if (card.rule.get("unplayable") and not playable_unplayable) or cost(
+                state, card
+            ) > state.energy:
                 continue
             if entangled and card.kind == "attack":
                 continue

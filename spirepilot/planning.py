@@ -9,7 +9,11 @@ from .routes import routes
 TITLES = {
     "neow": "鲸鱼开局",
     "map": "地图选路",
+    "combat_reward": "战后奖励",
     "card_reward": "卡牌奖励",
+    "boss_relic": "首领遗物",
+    "chest": "宝箱",
+    "proceed": "继续前进",
     "campfire": "篝火",
     "shop": "商店",
     "event": "事件",
@@ -18,7 +22,7 @@ TITLES = {
     "transform": "选择变化",
 }
 GRID_SCENES = {"upgrade", "remove", "transform"}
-PARTIAL_SCENES = GRID_SCENES | {"card_reward", "shop"}
+PARTIAL_SCENES = GRID_SCENES | {"card_reward", "shop", "boss_relic"}
 
 
 @dataclass(frozen=True)
@@ -194,6 +198,97 @@ SHOP_POTIONS = {
     "ElixirPotion": (56, "可主动消耗任意张手牌，适合清理状态或触发烧牌。"),
 }
 
+BOSS_RELICS = {
+    "Runic Pyramid": (98, "每回合保留手牌，大幅提升连招稳定性和节奏控制。"),
+    "Snecko Eye": (94, "每回合多抽 2 张牌，手牌费用随机，高费铁甲牌组收益极高。"),
+    "Coffee Dripper": (92, "每回合稳定 +1 能量，依靠燃烧之血等续航弥补无法篝火回血。"),
+    "Fusion Hammer": (90, "每回合稳定 +1 能量，代价是无法篝火锻造，铁甲收益很稳。"),
+    "Cursed Key": (89, "每回合稳定 +1 能量，后续普通宝箱可按需跳过以避开诅咒。"),
+    "Philosopher's Stone": (88, "每回合稳定 +1 能量，敌人 +1 力量需留意第二章多段怪。"),
+    "Mark of Pain": (85, "每回合稳定 +1 能量，开局加 2 张伤口，配合进化/火焰吐息更佳。"),
+    "SlaversCollar": (84, "精英与首领战 +1 能量，无负面效果，下限极稳。"),
+    "Sozu": (81, "每回合稳定 +1 能量，代价是无法再获得药水，需谨慎权衡。"),
+    "Velvet Choker": (80, "每回合稳定 +1 能量，限每回合 6 张牌，适合高费厚重牌组。"),
+    "Ectoplasm": (78, "每回合稳定 +1 能量，代价是后续无法获得金币。"),
+    "Busted Crown": (74, "每回合稳定 +1 能量，但选牌候选减至 1 张，牌组未成型时偏伤。"),
+    "Runic Dome": (64, "每回合稳定 +1 能量，但隐藏敌人意图且会暂停实时战斗推演。"),
+    "Black Blood": (83, "替换燃烧之血，战后回复提升至 12 生命，续航极其扎实。"),
+    "Runic Cube": (79, "每次掉血抽 1 张牌，配合自损卖血体系收益不错。"),
+    "Astrolabe": (86, "变化并升级 3 张基础牌，显著提高牌组平均质量。"),
+    "Pandora's Box": (87, "将所有打击防御替换为随机职业牌，牌组提速极明显。"),
+    "Empty Cage": (77, "直接移除 2 张基础牌，稳定提高核心牌上手率。"),
+    "Calling Bell": (82, "获得 3 件不同稀有度遗物与 1 张铃铛诅咒，收益上限可观。"),
+    "Black Star": (76, "精英掉落双倍遗物，前提是当前牌组有能力持续打精英。"),
+    "SacredBark": (72, "药水效果翻倍，搭配药水腰带或白兽雕像时收益翻倍。"),
+    "Tiny House": (68, "无负面综合小幅补强，但上限不及能量遗物与核心转换。"),
+}
+
+
+def _boss_relic(kind, obj, ratio, plan, relics):
+    if kind == "skip":
+        return 30, "跳过首领遗物几乎总不如拿取正向遗物。"
+    if kind != "relic":
+        return None
+    rid = _text(obj, "id")
+    base_entry = BOSS_RELICS.get(rid)
+    if base_entry is None:
+        return None
+    score, text = base_entry
+    if rid == "Runic Pyramid" and "Snecko Eye" in relics:
+        return 25, "已有异蛇之眼，金字塔易导致高费卡死手牌。"
+    if rid == "Snecko Eye" and "Runic Pyramid" in relics:
+        return 25, "已有符文金字塔，异蛇之眼容易导致手牌卡死。"
+    if rid == "Coffee Dripper" and ratio < 0.55 and "Burning Blood" not in relics:
+        score -= 14
+        text += "当前缺少续航且血量偏低，需谨慎。"
+    if rid == "Mark of Pain" and plan.focus == "exhaust":
+        score += 6
+        text += "当前烧牌/状态组件可化解伤口。"
+    if rid == "SacredBark" and ("White Beast Statue" in relics or "Potion Belt" in relics):
+        score += 12
+        text += "已有药水遗物配合，收益显著提升。"
+    if rid == "Sozu" and ("White Beast Statue" in relics or "Potion Belt" in relics):
+        score -= 12
+        text += "与现有药水遗物冲突。"
+    return score, text
+
+
+def _combat_reward(kind, obj, data, relics):
+    goal = data.get("goal", "act3")
+    if kind in {"gold", "stolen_gold"}:
+        return 96, "无代价领取金币。"
+    if kind == "relic":
+        return 98, "优先领取遗物。"
+    if kind == "card":
+        return 92, "打开卡牌奖励，结合构筑选牌或跳过。"
+    if kind == "potion":
+        if "Sozu" in relics:
+            return None
+        return 88, "药水栏有空位，优先领取药水提升容错。"
+    if kind in {"emerald_key", "sapphire_key"}:
+        if goal == "heart":
+            return 99, "心脏路线优先收集钥匙。"
+        return 25, "当前为第三章通关目标，优先常规遗物与资源。"
+    if kind == "proceed":
+        return 40, "已无待领奖励，继续前往下一房间。"
+    return None
+
+
+def _chest(kind, obj):
+    if kind == "open":
+        return 95, "打开宝箱查看遗物与金币。"
+    if kind == "proceed":
+        return 50, "宝箱已开启，继续前进。"
+    return None
+
+
+def _proceed(kind, obj):
+    if kind == "open_shop":
+        return 92, "进入商店界面查看商品与删牌服务。"
+    if kind == "proceed":
+        return 85, "当前房间已处理完毕，点击继续前进。"
+    return None
+
 
 def _event(event_name, kind, obj, ratio, gold, plan, relics):
     hp = plan.hp
@@ -309,12 +404,122 @@ def _event(event_name, kind, obj, ratio, gold, plan, relics):
             return 55, "低价删牌，当前牌组移除收益一般。"
         if kind == "leave":
             return 42, "保留金币直接离开。"
+    if kind in {"continue", "leave", "fight"} and event_name:
+        if kind == "continue":
+            return 80, "继续推进事件。"
+        if kind == "fight":
+            return 78, "进入事件战斗。"
+    if event_name == "Mushrooms":
+        if kind == "stomp":
+            if ratio >= 0.5:
+                return 86, "击败蘑菇获得古怪蘑菇遗物与战后奖励，血量健康时收益高。"
+            return 45, "当前血量偏低，硬接蘑菇战有一定战损风险。"
+        if kind == "eat":
+            if "Omamori" in relics:
+                return 90, "御守可抵消寄生诅咒，免费回血收益极高。"
+            return (65 if ratio < 0.4 else 32), "回血但塞入寄生诅咒，长期污染抽牌。"
+    if event_name == "DeadAdventurer":
+        chance = obj.get("chance", 25)
+        if kind == "search":
+            if ratio >= 0.65 and chance <= 50:
+                return 76, f"当前血量健康且遭遇精英概率 {chance}%，值得搜索一次。"
+            return 35, f"遭遇精英概率 {chance}% 或血量偏低，继续搜索风险较大。"
+        if kind == "leave":
+            return 62, "见好就收离开，避免额外精英战损。"
+    if event_name == "AccursedBlacksmith":
+        if kind == "forge":
+            up = plan.best_target("upgrade")
+            if up:
+                return 86, f"免费升级一张牌，优先「{up.name}」。{up.reason}"
+            return 70, "免费升级一张牌。"
+        if kind == "rummage":
+            if "Omamori" in relics:
+                return 94, "御守可抵消疼痛诅咒，直接获得弯曲铁钳收益极高。"
+            return 42, "弯曲铁钳很强，但疼痛诅咒在删掉前风险极高。"
+        if kind == "leave":
+            return 35, "放弃升级直接离开。"
+    if event_name in {"PurificationShrine", "UpgradeShrine", "Transmogrifier", "Duplicator"}:
+        if kind == "pray":
+            return 88, "无代价强化或精简牌组，优先使用祭坛。"
+        if kind == "leave":
+            return 30, "跳过免费祭坛收益偏低。"
+    if event_name == "GoldShrine":
+        if kind == "pray":
+            return 82, "无代价获得金币，稳健实用。"
+        if kind == "desecrate":
+            if "Omamori" in relics:
+                return 96, "御守可抵消悔恨诅咒，直接拿 275 金币。"
+            return 38, "275 金币虽高，但悔恨诅咒每回合掉血代价极大。"
+        if kind == "leave":
+            return 25, "放弃金币直接离开。"
+    if event_name == "FountainOfCurseRemoval":
+        if kind == "drink":
+            return 95, "免费移除牌组中全部可移除诅咒。"
+        if kind == "leave":
+            return 30, "保留诅咒离开。"
+    if event_name == "Bonfire":
+        if kind == "offer":
+            return 88, "向篝火献祭诅咒或冗余基础牌可换取回血或奖励。"
+        if kind == "leave":
+            return 35, "直接离开。"
+    if event_name == "FaceTrader":
+        if kind == "touch":
+            return (72 if ratio >= 0.6 else 35), "以少量生命换取金币。"
+        if kind == "trade":
+            return 58, "50% 概率获得正面面具，50% 概率获得负面面具。"
+        if kind == "leave":
+            return 60, "稳健离开，不赌面具。"
+    if event_name == "Lab":
+        if kind == "search":
+            return 90, "免费获取药水奖励。"
+    if event_name == "WomanInBlue":
+        if kind == "buy_1":
+            return (74 if gold >= 40 else 40), "20 金币买 1 瓶药水并避免离场掉血，性价比最高。"
+        if kind == "buy_2":
+            return (64 if gold >= 80 else 35), "30 金币买 2 瓶药水，按药水空槽取舍。"
+        if kind == "buy_3":
+            return (54 if gold >= 120 else 30), "40 金币买 3 瓶药水，注意药水栏上限。"
+        if kind == "leave":
+            return 48, "不买药水直接离开（高进阶会承受小额伤害）。"
+    if event_name == "WeMeetAgain":
+        if kind == "potion":
+            return 86, "交出一瓶药水换取一件遗物，通常性价比最高。"
+        if kind == "gold":
+            return (80 if gold >= 80 else 65), "交出部分金币换取一件遗物，整体划算。"
+        if kind == "card":
+            return 74, "交出指定卡牌换取一件遗物，视卡牌价值权衡。"
+        if kind == "attack":
+            return 40, "直接离开放弃遗物。"
+    if event_name == "Nloth":
+        if kind in {"trade_0", "trade_1"}:
+            return 58, "交出指定遗物换取恩洛斯的礼物，需权衡被替换遗物价值。"
+        if kind == "leave":
+            return 66, "默认保留现有遗物，避免损失核心战力。"
+    if event_name == "Designer":
+        if kind == "adjust":
+            return (72 if gold >= 60 else 40), "低价升级卡牌，性价比稳定。"
+        if kind == "clean":
+            return (78 if gold >= 80 else 42), "按价格删牌或变化，精简牌组收益高。"
+        if kind == "full":
+            return (82 if gold >= 120 else 44), "删牌并随机升级，金币充裕时综合收益高。"
+        if kind == "punch":
+            return (55 if ratio >= 0.55 else 25), "省下金币但承受少量伤害。"
+        if kind == "leave":
+            return 50, "保留金币离开。"
     return None
 
 
 def _evaluate(scene, kind, obj, data, ratio, gold, plan, relics):
     if scene == "neow":
         return _neow(kind, obj, ratio, gold)
+    if scene == "combat_reward":
+        return _combat_reward(kind, obj, data, relics)
+    if scene == "boss_relic":
+        return _boss_relic(kind, obj, ratio, plan, relics)
+    if scene == "chest":
+        return _chest(kind, obj)
+    if scene == "proceed":
+        return _proceed(kind, obj)
     if scene in {"card_reward", "shop"} and kind == "card":
         return plan.reward(obj)
     if scene == "card_reward":
@@ -375,7 +580,11 @@ def _read_card(card):
 
 NOTES = {
     "neow": "按稳健开局比较收益与代价，随机结果需重新评估。",
+    "combat_reward": "按金币、遗物、卡牌、药水顺序依次领取，已处理的卡牌不重复打开。",
     "card_reward": "结合本局短板和已有配合选牌。",
+    "boss_relic": "结合能量需求、续航与牌组协同比较首领遗物。",
+    "chest": "宝箱房间先开启再决定是否领取或前进。",
+    "proceed": "当前房间可继续推进或进入商店。",
     "campfire": "按当前生命与升级机会比较，暂按普通通关目标评估。",
     "event": "只比较当前可见选项，未揭示的结果保持未知。",
     "shop": "按当前价格比较单次购买与离开，购买后重新评估。",

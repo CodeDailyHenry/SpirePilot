@@ -263,6 +263,21 @@ class Resolution:
         self._sync_red_skull()
 
     def pay_hp(self, amount):
+        if amount <= 0:
+            return
+        if self.has_relic("TungstenRod"):
+            amount = max(0, amount - 1)
+        if amount <= 0:
+            self.trace.append("钨合金棍抵消 1 点掉血")
+            return
+        if self.buffs.get("Buffer", 0) > 0:
+            left = self.buffs["Buffer"] - 1
+            if left > 0:
+                self.buffs["Buffer"] = left
+            else:
+                self.buffs.pop("Buffer", None)
+            self.trace.append("缓冲抵消本次掉血")
+            return
         self.hp = max(0, self.hp - amount)
         self.trace.append(f"失去 {amount} 生命")
         self._on_hp_lost(amount, from_card=True)
@@ -275,6 +290,21 @@ class Resolution:
         self.block -= absorbed
         unblocked = amount - absorbed
         if unblocked > 0:
+            if self.has_relic("Torii") and 2 <= unblocked <= 5:
+                unblocked = 1
+            if self.has_relic("TungstenRod"):
+                unblocked = max(0, unblocked - 1)
+            if unblocked == 0:
+                self.trace.append("钨合金棍免除伤害")
+                return
+            if self.buffs.get("Buffer", 0) > 0:
+                left = self.buffs["Buffer"] - 1
+                if left > 0:
+                    self.buffs["Buffer"] = left
+                else:
+                    self.buffs.pop("Buffer", None)
+                self.trace.append("缓冲免除伤害")
+                return
             self.hp = max(0, self.hp - unblocked)
             prefix = f"{label} " if label else ""
             self.trace.append(f"{prefix}受到 {unblocked} 伤害")
@@ -283,6 +313,8 @@ class Resolution:
             self.trace.append(f"格挡吸收 {label} {absorbed} 伤害")
 
     def heal_hp(self, amount):
+        if self.has_relic("Mark of the Bloom"):
+            return 0
         heal = min(self.maximum - self.hp, max(0, amount))
         if heal > 0:
             self.hp += heal
@@ -336,7 +368,10 @@ class Resolution:
         e = self.enemies[i]
         if not e.hp:
             return 0
-        lost = min(e.hp, max(0, amount - e.block))
+        unblocked = max(0, amount - e.block)
+        if normal and 1 <= unblocked <= 4 and self.has_relic("Boot"):
+            unblocked = 5
+        lost = min(e.hp, unblocked)
         new_hp = e.hp - lost
         new_block = max(0, e.block - amount)
         updated = replace(e, hp=new_hp, block=new_block)
@@ -346,6 +381,10 @@ class Resolution:
         if lost <= 0:
             return 0
         if new_hp == 0:
+            if self.has_relic("Gremlin Horn") and self.living():
+                self.trace.append("地精之角触发")
+                self.gain_energy(1)
+                self.draw(1)
             # Fungi Beast Spore Cloud applies Vulnerable on death if battle continues.
             if e.spore_cloud and self.living():
                 self.trace.append(f"{e.name} 孢子云触发")
@@ -448,7 +487,9 @@ class Resolution:
         if e.ambiguous:
             self.wait("面板取整后无法唯一还原敌方伤害", opaque=True)
             return
-        hit = intent_damage(e.attack, e.weak, self.vulnerable)
+        hit = intent_damage(
+            e.attack, e.weak, self.vulnerable, self.has_relic("Odd Mushroom")
+        )
         self.enemies[i] = replace(e, incoming=hit * e.hits)
 
     def debuff(self, i, kind, amount):
@@ -553,7 +594,13 @@ class Resolution:
         rule = card.rule
         level = card.level
         base = self.block if rule.get("use_block") else card.base_damage
-        hits = paid if rule.get("x_cost") else rule.get("hits", (1, 1))[level]
+        if rule.get("strike") and self.has_relic("StrikeDummy"):
+            base += 3
+        hits = (
+            paid + (2 if self.has_relic("Chemical X") else 0)
+            if rule.get("x_cost")
+            else rule.get("hits", (1, 1))[level]
+        )
         if card.id == "Perfected Strike":
             if self.strikes is None:
                 self.wait("缺少打击总数，需采集器 v0.2.2", opaque=True)
@@ -562,8 +609,11 @@ class Resolution:
             self.trace.append(f"打击牌 {self.strikes} 张")
         if card.id == "Fiend Fire":
             hits = len(self.hand)
+        vigor = self.buffs.pop("Vigor", 0)
+        if vigor:
+            self.trace.append(f"活力 +{vigor}")
         # Base damage is locked in before self-damage and exhaust actions resolve.
-        raw = max(0, base + self.strength * rule.get("scaling", (1, 1))[level])
+        raw = max(0, base + vigor + self.strength * rule.get("scaling", (1, 1))[level])
         pen_nib = self.buffs.get("Pen Nib", 0) > 0
         paper_frog = self.has_relic("Paper Frog")
         if card.id in {"Sever Soul", "Fiend Fire"}:
@@ -762,6 +812,15 @@ class Resolution:
         if cid == "Slimed":
             self.setup += 30
             self.trace.append("清理黏液")
+        elif rule.get("unplayable") and rule.get("status") and self.has_relic("Medical Kit"):
+            self.setup += _exhaust_value(card)
+            self.trace.append("医疗箱打出并消耗状态牌")
+        elif rule.get("unplayable") and rule.get("curse") and self.has_relic("Blue Candle"):
+            self.pay_hp(1)
+            self.setup += _exhaust_value(card)
+            self.trace.append("蓝蜡烛耗血消耗诅咒牌")
+            if self.hp <= 0:
+                return
         if "shuffle" in rule:
             self.trace.append(f"将{rule['shuffle']}洗入抽牌堆")
             if "Evolve" not in self.buffs and "Fire Breathing" not in self.buffs:
@@ -821,7 +880,7 @@ class Resolution:
                     self._on_card_triggers(card, sharp_hide2)
                     self.resolve_block_triggers()
         if self.hp > 0:
-            if rule_exhausts(card, self.buffs):
+            if rule_exhausts(card, self.buffs, self.relics):
                 self.trace.append("消耗")
                 self.exhaust(card)
             elif card.kind != "power" and self.discard_count is not None:
@@ -970,14 +1029,44 @@ class Resolution:
             return 0
         incoming = burn
         retaliation = self.buffs.get("Flame Barrier", 0) + self.buffs.get("Thorns", 0)
+        rem_block = self.block
+        has_torii = self.has_relic("Torii")
+        has_tungsten = self.has_relic("TungstenRod")
+        buf_charges = self.buffs.get("Buffer", 0)
+        effective_unblocked = 0
+        if burn > 0:
+            b_unblocked = max(0, burn - rem_block)
+            rem_block = max(0, rem_block - burn)
+            if b_unblocked > 0:
+                if has_tungsten:
+                    b_unblocked = max(0, b_unblocked - 1)
+                if b_unblocked > 0 and buf_charges > 0:
+                    buf_charges -= 1
+                    b_unblocked = 0
+                effective_unblocked += b_unblocked
         for i in self.living():
             e = self.enemies[i]
             for _ in range(e.hits):
-                incoming += e.incoming // e.hits
+                hit_dmg = e.incoming // e.hits
+                incoming += hit_dmg
+                hit_unblocked = max(0, hit_dmg - rem_block)
+                rem_block = max(0, rem_block - hit_dmg)
+                if hit_unblocked > 0:
+                    if has_torii and 2 <= hit_unblocked <= 5:
+                        hit_unblocked = 1
+                    if has_tungsten:
+                        hit_unblocked = max(0, hit_unblocked - 1)
+                    if hit_unblocked > 0 and buf_charges > 0:
+                        buf_charges -= 1
+                        hit_unblocked = 0
+                    effective_unblocked += hit_unblocked
                 if retaliation:
                     self.deal(i, retaliation)
                     if not self.enemies[i].hp:
                         break
+        # Encode Torii/TungstenRod/Buffer damage mitigation cleanly back into effective incoming.
+        if has_torii or has_tungsten or self.buffs.get("Buffer", 0) > 0:
+            incoming = self.block + effective_unblocked
         if incoming > self.block and self.has_relic("Self Forming Clay"):
             self.clay_triggers += 1
         # Surviving enemy end-of-turn Regenerate / Metallicize.
@@ -992,9 +1081,19 @@ class Resolution:
         return incoming
 
 
-def rule_exhausts(card, buffs):
+def rule_exhausts(card, buffs, relics=()):
     return (
         card.rule.get("exhaust")
         or (card.rule.get("exhaust_base") and not card.level)
         or (card.kind == "skill" and "Corruption" in buffs)
+        or (
+            card.rule.get("unplayable")
+            and card.rule.get("status")
+            and any(r == "Medical Kit" for r, _ in relics)
+        )
+        or (
+            card.rule.get("unplayable")
+            and card.rule.get("curse")
+            and any(r == "Blue Candle" for r, _ in relics)
+        )
     )

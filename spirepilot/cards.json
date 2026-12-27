@@ -78,6 +78,7 @@
   "Dazed":        {"name":"晕眩", "unplayable":true, "ethereal":true, "status":true},
   "Burn":         {"name":"灼伤", "unplayable":true, "burn":[2,4], "status":true},
   "Wound":        {"name":"伤口", "unplayable":true, "status":true},
+  "Void":         {"name":"虚空", "unplayable":true, "ethereal":true, "status":true},
   "Slimed":       {"name":"黏液", "status":true, "exhaust":true},
   "Clumsy":       {"name":"笨拙", "unplayable":true, "ethereal":true, "curse":true},
   "CurseOfTheBell":{"name":"铃铛的诅咒", "unplayable":true, "curse":true},

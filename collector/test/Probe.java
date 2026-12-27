@@ -36,7 +36,24 @@ public final class Probe {
             {"events.exordium.ScrapOoze", "screenNum", "dmg", "relicObtainChance"},
             {"events.exordium.Sssserpent", "screen"},
             {"events.exordium.GoopPuddle", "screen"},
+            {"events.exordium.Mushrooms", "screenNum"},
+            {"events.exordium.DeadAdventurer", "screen", "encounterChance"},
+            {"events.shrines.AccursedBlacksmith", "screenNum"},
+            {"events.shrines.Bonfire", "screen"},
+            {"events.shrines.Designer", "curScreen"},
+            {"events.shrines.Duplicator", "screenNum"},
+            {"events.shrines.FaceTrader", "screen"},
+            {"events.shrines.FountainOfCurseRemoval", "screenNum"},
+            {"events.shrines.GoldShrine", "screen"},
+            {"events.shrines.Lab", "screen"},
+            {"events.shrines.Nloth", "screenNum"},
+            {"events.shrines.PurificationShrine", "screen"},
+            {"events.shrines.Transmogrifier", "screen"},
+            {"events.shrines.UpgradeShrine", "screen"},
+            {"events.shrines.WeMeetAgain", "screen"},
+            {"events.shrines.WomanInBlue", "screen"},
             {"ui.buttons.EndTurnButton", "hb"},
+            {"ui.buttons.ProceedButton", "hb", "isHidden"},
         };
         for (String[] entry : fields) {
             Class<?> cls = gameClass(entry[0]);
@@ -78,6 +95,11 @@ public final class Probe {
         gameClass("ui.panels.TopPanel").getMethod("destroyPotion", int.class);
         gameClass("relics.AbstractRelic").getMethod("onUsePotion");
         gameClass("screens.select.HandCardSelectScreen").getDeclaredMethod("selectHoveredCard");
+        gameClass("shop.ShopScreen").getDeclaredMethod("purchaseCard", gameClass("cards.AbstractCard"));
+        gameClass("shop.ShopScreen").getDeclaredMethod("purchasePurge");
+        gameClass("screens.select.BossRelicSelectScreen").getDeclaredMethod(
+                "relicObtainLogic", gameClass("relics.AbstractRelic"));
+        gameClass("screens.select.BossRelicSelectScreen").getDeclaredMethod("relicSkipLogic");
         for (String type : new String[]{"NeowRewardType", "NeowRewardDrawback"}) {
             for (Field field : gameClass("neow.NeowReward$" + type).getDeclaredFields()) {
                 if (field.isEnumConstant()) System.out.println(type + " " + field.getName());

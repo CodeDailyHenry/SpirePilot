@@ -13,7 +13,7 @@ import pytest
 from spirepilot.combat import search
 from spirepilot.ironclad import RULES
 from spirepilot.model import CARDS, ENEMIES, RELICS, parse_state
-from spirepilot.planning import NEOW, SHOP_POTIONS, SHOP_RELICS
+from spirepilot.planning import BOSS_RELICS, NEOW, SHOP_POTIONS, SHOP_RELICS
 from spirepilot.potions import POTIONS
 from spirepilot.server import DecisionTCPServer
 from spirepilot.sync import Feed
@@ -218,6 +218,7 @@ def test_act1_constants_match_installed_game_jar():
     relics = extract_ids(names, "com/megacrit/cardcrawl/relics/")
     assert RELICS <= relics
     assert set(SHOP_RELICS) <= relics
+    assert set(BOSS_RELICS) <= relics
 
     potions = extract_ids(names, "com/megacrit/cardcrawl/potions/")
     assert set(SHOP_POTIONS) <= potions

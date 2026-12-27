@@ -73,6 +73,91 @@ RELICS = {
     "Nunchaku",
     "InkBottle",
     "Dead Branch",
+    # Act I-III Boss, Event, Shrine & Cross-Act Relics (verified via desktop-1.0.jar)
+    "Akabeko",
+    "Ancient Tea Set",
+    "Astrolabe",
+    "Bird Faced Urn",
+    "Black Star",
+    "Bloody Idol",
+    "Blue Candle",
+    "Boot",
+    "Bottled Flame",
+    "Bottled Lightning",
+    "Bottled Tornado",
+    "Brimstone",
+    "Busted Crown",
+    "Calling Bell",
+    "Cauldron",
+    "Centennial Puzzle",
+    "Chemical X",
+    "Circlet",
+    "CultistMask",
+    "Darkstone Periapt",
+    "Discerning Monocle",
+    "DollysMirror",
+    "Du-Vu Doll",
+    "Enchiridion",
+    "Eternal Feather",
+    "FaceOfCleric",
+    "FossilizedHelix",
+    "Frozen Eye",
+    "Gambling Chip",
+    "Ginger",
+    "Girya",
+    "Gremlin Horn",
+    "GremlinMask",
+    "HandDrill",
+    "Ice Cream",
+    "Incense Burner",
+    "Juzu Bracelet",
+    "Lee's Waffle",
+    "Letter Opener",
+    "Lizard Tail",
+    "Magic Flower",
+    "Mark of Pain",
+    "Mark of the Bloom",
+    "MawBank",
+    "Meat on the Bone",
+    "Medical Kit",
+    "Mummified Hand",
+    "MutagenicStrength",
+    "Necronomicon",
+    "Nilry's Codex",
+    "Nloth's Gift",
+    "NlothsMask",
+    "Odd Mushroom",
+    "OrangePellets",
+    "Orrery",
+    "Pandora's Box",
+    "Peace Pipe",
+    "Pocketwatch",
+    "Prayer Wheel",
+    "Red Mask",
+    "Runic Cube",
+    "Runic Pyramid",
+    "Shovel",
+    "Sling",
+    "Snecko Eye",
+    "Spirit Poop",
+    "SsserpentHead",
+    "StoneCalendar",
+    "Strange Spoon",
+    "StrikeDummy",
+    "Sundial",
+    "The Courier",
+    "TheAbacus",
+    "Thread and Needle",
+    "Tiny Chest",
+    "Toolbox",
+    "Torii",
+    "Toy Ornithopter",
+    "TungstenRod",
+    "Turnip",
+    "Unceasing Top",
+    "Velvet Choker",
+    "WarpedTongs",
+    "White Beast Statue",
 }
 ENEMIES = {
     "Cultist",
@@ -131,6 +216,11 @@ PLAYER_EXTRA_POWERS = {
     "DexLoss",
     "Regeneration",
     "Plated Armor",
+    "Vigor",
+    "Buffer",
+    "Blur",
+    "Double Damage",
+    "FreeAttackPower",
 }
 ENEMY_POWERS = {
     "Strength",
@@ -285,8 +375,9 @@ class State:
         return None
 
 
-def intent_damage(base, weak, vulnerable):
-    return max(0, base) * (3 if weak else 4) * (3 if vulnerable else 2) // 8
+def intent_damage(base, weak, vulnerable, odd_mushroom=False):
+    vuln_num = 5 if (vulnerable and odd_mushroom) else (6 if vulnerable else 4)
+    return max(0, base) * (3 if weak else 4) * vuln_num // 16
 
 
 def attack_damage(base, weak, vulnerable, paper_frog=False, pen_nib=False):
@@ -336,7 +427,7 @@ def _powers(obj, allowed):
     return values
 
 
-def _enemy(obj, vulnerable):
+def _enemy(obj, vulnerable, odd_mushroom=False):
     kind = _text(obj, "id")
     if kind not in ENEMIES:
         raise Unsupported(f"暂未支持敌人 · {kind}")
@@ -355,15 +446,16 @@ def _enemy(obj, vulnerable):
     # Preserve the displayed value exactly. Inverting rounded Weak damage may
     # yield two possibilities, so flag subsequent changes to that intent.
     weak = powers.get("Weakened", 0)
-    mult = (3 if weak else 4) * (3 if vulnerable else 2)
-    base = (damage * 8 + mult - 1) // mult
+    vuln_num = 5 if (vulnerable and odd_mushroom) else (6 if vulnerable else 4)
+    mult = (3 if weak else 4) * vuln_num
+    base = (damage * 16 + mult - 1) // mult
     ambiguous = (
-        intent_damage(base, weak, vulnerable) != damage
-        or intent_damage(base + 1, weak, vulnerable) == damage
+        intent_damage(base, weak, vulnerable, odd_mushroom) != damage
+        or intent_damage(base + 1, weak, vulnerable, odd_mushroom) == damage
     )
     if "attack_base" in obj:
         base = _number(obj, "attack_base")
-        if intent_damage(base, weak, vulnerable) != damage:
+        if intent_damage(base, weak, vulnerable, odd_mushroom) != damage:
             raise Unsupported("攻击基础值与面板不符")
         ambiguous = False
     hp = _number(obj, "hp", 1)
@@ -494,7 +586,8 @@ def _parse(obj):
                 raise Unsupported("药水标志异常")
             potions.append(Potion(slot, pid, name, potency, usable, target_required))
     vulnerable = bool(powers.get("Vulnerable"))
-    enemies = tuple(_enemy(e, vulnerable) for e in _items(obj, "enemies", 5))
+    odd_mushroom = any(r == "Odd Mushroom" for r, _ in relics)
+    enemies = tuple(_enemy(e, vulnerable, odd_mushroom) for e in _items(obj, "enemies", 5))
     if not enemies:
         raise Unsupported("没有存活敌人")
     strikes = sum(1 for c in hand if c.rule.get("strike"))
