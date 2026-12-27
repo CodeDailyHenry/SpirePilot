@@ -3,14 +3,20 @@ package spirepilot;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.megacrit.cardcrawl.actions.GameActionManager;
+import com.megacrit.cardcrawl.cards.AbstractCard;
 import com.megacrit.cardcrawl.cards.CardQueueItem;
 import com.megacrit.cardcrawl.characters.AbstractPlayer;
+import com.megacrit.cardcrawl.core.CardCrawlGame;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
+import com.megacrit.cardcrawl.relics.AbstractRelic;
+import com.megacrit.cardcrawl.screens.select.HandCardSelectScreen;
+import java.lang.reflect.Method;
 
 /**
- * Single-step verified game action executor (F9 / dry-run).
+ * Single-step verified game action executor (F9 / F10 / dry-run).
  * Enforces strict idempotency (at most 1 action per decision_id@strategy_rev),
- * live object validation, and zero synthetic mouse coordinates.
+ * live object validation, potion destruction, in-combat HandCardSelectScreen
+ * confirmation, and zero synthetic mouse coordinates.
  */
 final class ActionExecutor {
     static final class CheckResult {
@@ -41,6 +47,12 @@ final class ActionExecutor {
     private String pendingActor = "";
     private String lastNotice = "";
 
+    // Planned target for an immediate in-combat HandCardSelectScreen (e.g. True Grit+, Burning Pact).
+    private AbstractCard plannedHandCard;
+    private String plannedHandUuid = "";
+    private long plannedHandExpiryMs = 0L;
+    private Method handSelectMethod;
+
     boolean isDryRun() {
         return dryRun;
     }
@@ -51,15 +63,25 @@ final class ActionExecutor {
 
     void toggleDryRun() {
         this.dryRun = !this.dryRun;
-        this.lastNotice = dryRun ? "已切换演练模式（仅记录不执行）" : "已切换单步执行模式（F9 生效）";
+        this.lastNotice = dryRun ? "已切换演练模式（仅记录不执行）" : "已切换执行模式（F9 单步 / F10 自动）";
     }
 
     String lastNotice() {
         return lastNotice;
     }
 
+    boolean hasPendingUnobserved() {
+        return !pendingDecisionId.isEmpty();
+    }
+
+    void clearPlannedHandChoice() {
+        plannedHandCard = null;
+        plannedHandUuid = "";
+        plannedHandExpiryMs = 0L;
+    }
+
     void resetForInvalidation() {
-        // Keep consumedKey so a duplicate response for an already executed decision is never re-run.
+        // Keep consumedKey so duplicate packets never double-execute.
     }
 
     void onNewStableVersion(BridgeClient bridge, String run, int newVersion) {
@@ -112,10 +134,11 @@ final class ActionExecutor {
         if (binding == null) {
             return new CheckResult(false, "rejected", "missing_binding", key, null, top);
         }
-        boolean supported = "PLAY_CARD".equals(binding.kind) || "END_TURN".equals(binding.kind);
+        boolean supported = "PLAY_CARD".equals(binding.kind)
+                || "END_TURN".equals(binding.kind)
+                || "USE_POTION".equals(binding.kind);
         if (!supported && allowExtendedKinds) {
-            supported = "USE_POTION".equals(binding.kind)
-                    || "CHOOSE_OPTION".equals(binding.kind)
+            supported = "CHOOSE_OPTION".equals(binding.kind)
                     || "CHOOSE_ROUTE".equals(binding.kind);
         }
         if (!supported) {
@@ -154,8 +177,8 @@ final class ActionExecutor {
     }
 
     /**
-     * Execute one verified combat step on the game main thread.
-     * Always clears stale recommendation immediately after submission.
+     * Execute one verified combat step on the game main thread (PLAY_CARD, USE_POTION, END_TURN).
+     * Never queues multi-step sequences; clears stale recommendation immediately after submission.
      */
     CheckResult executeLiveCombatStep(BridgeClient bridge, HudRenderer hud, String run, int version,
                                       ActionCatalog catalog, JsonObject response,
@@ -198,12 +221,23 @@ final class ActionExecutor {
         // Lock this decision BEFORE dispatching to game APIs to prevent any re-entry double execution.
         consumedKey = check.decisionKey;
         ActionCatalog.Binding b = check.binding;
+        clearPlannedHandChoice();
+
         if ("PLAY_CARD".equals(b.kind)) {
+            capturePlannedHandChoice(player, b.card, check.topRanked);
             b.card.unhover();
             if (b.monster != null && player.hasPower("Surrounded")) {
                 player.flipHorizontal = b.monster.drawX < player.drawX;
             }
             manager.cardQueue.add(new CardQueueItem(b.card, b.monster));
+        } else if ("USE_POTION".equals(b.kind)) {
+            CardCrawlGame.metricData.potions_floor_usage.add(AbstractDungeon.floorNum);
+            b.potion.use(b.monster);
+            for (AbstractRelic relic : player.relics) {
+                relic.onUsePotion();
+            }
+            CardCrawlGame.sound.play("POTION_1");
+            AbstractDungeon.topPanel.destroyPotion(b.potionSlot);
         } else if ("END_TURN".equals(b.kind)) {
             AbstractDungeon.overlayMenu.endTurnButton.disable(true);
         } else {
@@ -224,6 +258,74 @@ final class ActionExecutor {
                     b.actionId, actor, "submitted", null, b.label);
         }
         return new CheckResult(true, "submitted", b.label, check.decisionKey, b, check.topRanked);
+    }
+
+    /**
+     * Handle an in-combat HandCardSelectScreen (e.g. True Grit+, Burning Pact, Armaments, Dual Wield)
+     * strictly using the card reference & UUID captured when the triggering card was played.
+     * Returns "done", "waiting", or "unsupported" (which halts AutoDriver immediately).
+     */
+    String stepCombatHandSelect(BridgeClient bridge, String run, int version, String actor) {
+        if (dryRun) return "unsupported";
+        HandCardSelectScreen screen = AbstractDungeon.handCardSelectScreen;
+        AbstractPlayer player = AbstractDungeon.player;
+        if (screen == null || player == null) return "unsupported";
+
+        // If already selected enough cards, click confirm button cleanly.
+        if (screen.selectedCards.size() >= screen.numCardsToSelect) {
+            if (screen.button != null && !screen.button.isDisabled && screen.button.hb != null) {
+                screen.button.hb.clicked = true;
+                clearPlannedHandChoice();
+                if (bridge != null) {
+                    bridge.reportAction(run, version, pendingDecisionId, pendingStrategyRev,
+                            "hand-select-confirm", actor, "submitted", null, "确认战斗选牌");
+                }
+                return "done";
+            }
+            return "waiting";
+        }
+
+        // Only auto-select when exactly 1 card is required and we have a verified planned target.
+        if (screen.numCardsToSelect != 1 || plannedHandCard == null
+                || System.currentTimeMillis() > plannedHandExpiryMs) {
+            return "unsupported";
+        }
+        AbstractCard matched = null;
+        for (AbstractCard c : player.hand.group) {
+            if (c == plannedHandCard && plannedHandUuid.equals(c.uuid.toString())) {
+                matched = c;
+                break;
+            }
+        }
+        if (matched == null) return "unsupported";
+
+        try {
+            if (handSelectMethod == null) {
+                handSelectMethod = HandCardSelectScreen.class.getDeclaredMethod("selectHoveredCard");
+                handSelectMethod.setAccessible(true);
+            }
+            screen.hoveredCard = matched;
+            handSelectMethod.invoke(screen);
+            return "done";
+        } catch (ReflectiveOperationException | RuntimeException err) {
+            return "unsupported";
+        }
+    }
+
+    private void capturePlannedHandChoice(AbstractPlayer player, AbstractCard playedCard, JsonObject topRanked) {
+        if (topRanked == null || !topRanked.has("preview") || !topRanked.get("preview").isJsonObject()) {
+            return;
+        }
+        JsonObject preview = topRanked.getAsJsonObject("preview");
+        if (!preview.has("choice_slot") || preview.get("choice_slot").isJsonNull()) return;
+        int choiceSlot = preview.get("choice_slot").getAsInt();
+        int idx = choiceSlot - 1;
+        if (idx < 0 || idx >= player.hand.group.size()) return;
+        AbstractCard target = player.hand.group.get(idx);
+        if (target == null || target == playedCard) return;
+        plannedHandCard = target;
+        plannedHandUuid = target.uuid.toString();
+        plannedHandExpiryMs = System.currentTimeMillis() + 8000L;
     }
 
     private static String str(JsonObject obj, String key) {

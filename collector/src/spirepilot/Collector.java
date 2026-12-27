@@ -31,6 +31,7 @@ public final class Collector implements PostUpdateSubscriber {
     private final BridgeClient bridge = new BridgeClient();
     private final HudRenderer hud = new HudRenderer();
     private final ActionExecutor executor = new ActionExecutor();
+    private final AutoDriver autoDriver = new AutoDriver();
     private JsonObject observed;
     private long lastSample;
     private int playerIdentity;
@@ -51,34 +52,74 @@ public final class Collector implements PostUpdateSubscriber {
 
     @Override
     public void receivePostUpdate() {
+        long now = System.currentTimeMillis();
         if (Gdx.input != null) {
             if (Gdx.input.isKeyJustPressed(Input.Keys.F8)) {
                 hud.toggleVisible();
             }
             if (Gdx.input.isKeyJustPressed(Input.Keys.F7)) {
                 executor.toggleDryRun();
-                hud.setModeLabel(executor.isDryRun() ? "演练模式(F7)" : "只读·F9单步");
+                updateModeLabel();
+            }
+            if (Gdx.input.isKeyJustPressed(Input.Keys.F10)) {
+                boolean inCombat = isCombatActive();
+                autoDriver.toggle(now, inCombat);
+                updateModeLabel();
+            }
+            if (autoDriver.isEnabled() && autoDriver.detectManualInput()) {
+                autoDriver.onManualInput();
+                updateModeLabel();
             }
         }
-        long now = System.currentTimeMillis();
         try {
+            boolean inCombat = isCombatActive();
+            if (!inCombat && autoDriver.isEnabled()) {
+                autoDriver.onCombatEnded();
+                executor.clearPlannedHandChoice();
+                updateModeLabel();
+            }
+            if (autoDriver.isEnabled() && AbstractDungeon.player != null
+                    && AbstractDungeon.player.isDraggingCard) {
+                autoDriver.onManualInput();
+                updateModeLabel();
+            }
+            if (autoDriver.isEnabled() && !bridge.isConnected()) {
+                autoDriver.onDisconnected();
+                updateModeLabel();
+            }
+            // Handle in-combat HandCardSelectScreen (e.g. True Grit+, Burning Pact) while F10 is active.
+            if (inCombat && AbstractDungeon.isScreenUp
+                    && AbstractDungeon.screen == AbstractDungeon.CurrentScreen.HAND_SELECT
+                    && autoDriver.isEnabled()) {
+                autoDriver.stepHandSelect(executor, bridge, run, bridgeVersion, now);
+                updateModeLabel();
+            }
+
             String phase = phase();
             boolean choice = phase.equals("choice");
             if (!choice && !phase.equals("ready")) {
                 observed = null;
                 publisher.publish(phase, null, now);
                 syncBridgeInvalid(phase);
+                autoDriver.checkTimeout(now);
                 return;
             }
             // Refresh HUD with latest matching decision even between sample ticks.
             refreshHud(!choice);
-            if (!choice && Gdx.input != null && Gdx.input.isKeyJustPressed(Input.Keys.F9)) {
+            if (!choice) {
                 String runId = lastBridgeState != null && lastBridgeState.has("run")
                         ? lastBridgeState.get("run").getAsString() : run;
-                executor.executeLiveCombatStep(
-                        bridge, hud, runId, bridgeVersion, currentCatalog,
-                        bridge.latestResponse(), bridge.strategyRev(),
-                        currentCatalog != null && lastBridgeState != null, "f9");
+                boolean ready = currentCatalog != null && lastBridgeState != null;
+                if (Gdx.input != null && Gdx.input.isKeyJustPressed(Input.Keys.F9)) {
+                    executor.executeLiveCombatStep(
+                            bridge, hud, runId, bridgeVersion, currentCatalog,
+                            bridge.latestResponse(), bridge.strategyRev(), ready, "f9");
+                } else if (autoDriver.isEnabled()) {
+                    autoDriver.stepCombat(
+                            executor, bridge, hud, runId, bridgeVersion, currentCatalog,
+                            bridge.latestResponse(), bridge.strategyRev(), ready, false, now);
+                    updateModeLabel();
+                }
             }
             if (now >= lastSample && now - lastSample < (choice ? 90 : 45)) return;
             lastSample = now;
@@ -140,19 +181,37 @@ public final class Collector implements PostUpdateSubscriber {
                     ? ActionCatalog.buildChoice(decisionId, state)
                     : ActionCatalog.buildCombat(decisionId);
             executor.onNewStableVersion(bridge, runId, bridgeVersion);
+            autoDriver.noteProgress(bridgeVersion, System.currentTimeMillis());
             bridge.requestDecision(runId, bridgeVersion, decisionId, state, currentCatalog.toWire());
         }
     }
 
+    private boolean isCombatActive() {
+        if (!CardCrawlGame.isInARun() || AbstractDungeon.player == null) return false;
+        AbstractRoom room = AbstractDungeon.getCurrRoom();
+        return room != null && room.phase == AbstractRoom.RoomPhase.COMBAT && !room.isBattleOver;
+    }
+
+    private void updateModeLabel() {
+        if (autoDriver.isEnabled()) {
+            hud.setModeLabel(executor.isDryRun() ? "自动演练(F10)" : "自动战斗(F10)");
+        } else if (executor.isDryRun()) {
+            hud.setModeLabel("演练模式(F7)");
+        } else {
+            hud.setModeLabel("只读·F9/F10");
+        }
+    }
+
     private void refreshHud(boolean combatReady) {
-        hud.setModeLabel(executor.isDryRun() ? "演练模式(F7)" : "只读·F9单步");
+        updateModeLabel();
         if (!bridge.isConnected()) {
             hud.clear("未连接本地决策服务");
             return;
         }
         JsonObject resp = bridge.latestResponse();
         if (currentCatalog == null || resp == null) {
-            hud.clear(currentCatalog == null ? "" : "计算中…");
+            String stop = autoDriver.stopReason();
+            hud.clear(!stop.isEmpty() ? stop : (currentCatalog == null ? "" : "计算中…"));
             return;
         }
         hud.update(currentCatalog, resp, combatReady);

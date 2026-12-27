@@ -75,6 +75,9 @@ public final class Probe {
         if (!Modifier.isPublic(gameClass("actions.GameActionManager").getField("cardQueue").getModifiers())) {
             throw new AssertionError("cardQueue");
         }
+        gameClass("ui.panels.TopPanel").getMethod("destroyPotion", int.class);
+        gameClass("relics.AbstractRelic").getMethod("onUsePotion");
+        gameClass("screens.select.HandCardSelectScreen").getDeclaredMethod("selectHoveredCard");
         for (String type : new String[]{"NeowRewardType", "NeowRewardDrawback"}) {
             for (Field field : gameClass("neow.NeowReward$" + type).getDeclaredFields()) {
                 if (field.isEnumConstant()) System.out.println(type + " " + field.getName());
@@ -209,6 +212,66 @@ public final class Probe {
                 // Wait briefly for action_events to flush over TCP.
                 Thread.sleep(250);
                 System.out.println("EXECUTOR_OK");
+            } finally {
+                client.close();
+            }
+            return;
+        }
+        if (args[0].equals("--auto")) {
+            int tcpPort = Integer.parseInt(System.getProperty("spirepilot.bridgePort"));
+            if (tcpPort == 47322 || tcpPort < 1 || tcpPort > 65535) {
+                throw new AssertionError("Unsafe test TCP port");
+            }
+            String json = new String(Files.readAllBytes(Paths.get(args[1])), StandardCharsets.UTF_8);
+            JsonObject state = new JsonParser().parse(json).getAsJsonObject();
+            ActionCatalog catalog = ActionCatalog.buildFromSnapshotForTest("combat-10", state, new int[]{0, 1});
+            BridgeClient client = new BridgeClient(tcpPort);
+            try {
+                long deadline = System.currentTimeMillis() + 5000;
+                while (!client.isConnected() && System.currentTimeMillis() < deadline) Thread.sleep(25);
+                if (!client.isConnected()) throw new AssertionError("Bridge failed to connect");
+                client.requestDecision("auto-run", 10, "combat-10", state, catalog.toWire());
+                while (client.latestResponse() == null && System.currentTimeMillis() < deadline) Thread.sleep(25);
+                JsonObject resp = client.latestResponse();
+                if (resp == null) throw new AssertionError("No response");
+
+                ActionExecutor exec = new ActionExecutor();
+                exec.setDryRun(true);
+                AutoDriver driver = new AutoDriver(200L);
+                long t = 10000L;
+                driver.toggle(t, true);
+                if (!driver.isEnabled()) throw new AssertionError("AutoDriver failed to enable");
+
+                // First step executes exactly ONE action and enters waitingVersionChange (no multi-step queue!).
+                ActionExecutor.CheckResult s1 = driver.stepCombat(
+                        exec, client, null, "auto-run", 10, catalog, resp, 0, true, true, t);
+                if (!s1.allowed || !"dry_run".equals(s1.status)) {
+                    throw new AssertionError("Step 1 failed: " + s1.reason);
+                }
+                // Before a new snapshot version arrives, MUST wait (never fire a second step).
+                ActionExecutor.CheckResult s2 = driver.stepCombat(
+                        exec, client, null, "auto-run", 10, catalog, resp, 0, true, true, t + 500L);
+                if (s2.allowed || !"waiting".equals(s2.status)) {
+                    throw new AssertionError("Should wait for settlement before step 2: " + s2.status);
+                }
+                // Stuck unconfirmed timeout must halt automatically.
+                if (!driver.checkTimeout(t + 6000L) || driver.isEnabled()) {
+                    throw new AssertionError("Failed to stop on unconfirmed timeout");
+                }
+                // Re-enable and verify manual input immediately aborts and stays stopped.
+                driver.toggle(t + 7000L, true);
+                driver.onManualInput();
+                if (driver.isEnabled() || !driver.stopReason().contains("手动")) {
+                    throw new AssertionError("Manual input did not stop AutoDriver");
+                }
+                // Re-enable and verify combat end stops cleanly at reward screen.
+                driver.toggle(t + 8000L, true);
+                driver.onCombatEnded();
+                if (driver.isEnabled() || !driver.stopReason().contains("奖励")) {
+                    throw new AssertionError("Combat end did not stop AutoDriver");
+                }
+                Thread.sleep(200);
+                System.out.println("AUTO_OK");
             } finally {
                 client.close();
             }

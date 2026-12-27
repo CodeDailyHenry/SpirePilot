@@ -113,6 +113,27 @@ def test_java_action_executor_guards_and_dry_run_audit(java_probe, tmp_path):
         assert "not_executable" in reasons
 
 
+def test_java_auto_driver_single_step_and_handback(java_probe, tmp_path):
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    server = DecisionTCPServer(
+        ("127.0.0.1", 0), db_path=tmp_path / "auto_audit.sqlite3"
+    ).start_background()
+    port = server.server_address[1]
+    try:
+        cmd = [
+            java_probe[0],
+            f"-Dspirepilot.bridgePort={port}",
+            "-Dspirepilot.noAutoSpawn=true",
+            *java_probe[1:],
+            "--auto",
+            str(examples / "fungi_beast.json"),
+        ]
+        output = subprocess.check_output(cmd, timeout=15, encoding="utf-8")
+        assert "AUTO_OK" in output
+    finally:
+        server.stop_background()
+
+
 def test_installed_game_choice_fields_and_neow_types(java_probe):
     output = subprocess.check_output([*java_probe, "--api"], timeout=10, text=True)
     types = {}
