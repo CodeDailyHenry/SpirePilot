@@ -26,10 +26,15 @@ import java.util.UUID;
 @SpireInitializer
 public final class Collector implements PostUpdateSubscriber {
     private final Publisher publisher = new Publisher();
+    private final BridgeClient bridge = new BridgeClient();
     private JsonObject observed;
     private long lastSample;
     private int playerIdentity;
     private String run;
+    private int bridgeVersion;
+    private String lastBridgePhase = "";
+    private JsonObject lastBridgeState;
+    private int lastBridgeEpoch;
     private Field multi, count, combustCost;
     private boolean loggedError;
 
@@ -46,6 +51,7 @@ public final class Collector implements PostUpdateSubscriber {
             if (!choice && !phase.equals("ready")) {
                 observed = null;
                 publisher.publish(phase, null, now);
+                syncBridgeInvalid(phase);
                 return;
             }
             if (now >= lastSample && now - lastSample < (choice ? 90 : 45)) return;
@@ -54,23 +60,53 @@ public final class Collector implements PostUpdateSubscriber {
             if (state == null) {
                 observed = null;
                 publisher.publish("screen", null, now);
+                syncBridgeInvalid("screen");
                 return;
             }
             describeRun(state);
             // A changed hand, target or energy cancels advice before confirmation.
             if (!state.equals(observed)) {
                 publisher.publish("busy", null, now);
+                syncBridgeInvalid("busy");
                 observed = state;
             } else {
                 publisher.publish("ready", state, now);
+                syncBridgeReady(state);
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             observed = null;
             publisher.publish("error", null, now);
+            syncBridgeInvalid("error");
             if (!loggedError) {
                 System.err.println("[SpirePilot] Capture paused: " + failure);
                 loggedError = true;
             }
+        }
+    }
+
+    private void syncBridgeInvalid(String phase) {
+        if (lastBridgeState != null || !phase.equals(lastBridgePhase)) {
+            bridgeVersion++;
+            lastBridgePhase = phase;
+            lastBridgeState = null;
+            bridge.invalidate(bridgeVersion, phase);
+        }
+    }
+
+    private void syncBridgeReady(JsonObject state) {
+        int epoch = bridge.connectionEpoch();
+        boolean reconnected = bridge.isConnected() && epoch != lastBridgeEpoch;
+        if (!state.equals(lastBridgeState) || reconnected) {
+            if (!state.equals(lastBridgeState)) {
+                bridgeVersion++;
+            }
+            lastBridgePhase = "ready";
+            lastBridgeState = state;
+            lastBridgeEpoch = epoch;
+            String scene = state.has("scene") ? state.get("scene").getAsString() : "combat";
+            String decisionId = scene + "-" + bridgeVersion;
+            String runId = state.has("run") ? state.get("run").getAsString() : run;
+            bridge.requestDecision(runId, bridgeVersion, decisionId, state, null);
         }
     }
 

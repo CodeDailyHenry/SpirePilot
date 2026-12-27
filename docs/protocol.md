@@ -67,3 +67,22 @@ SQLite 的 `frames` 表按 `session + version` 去重。每行保存发送时间
 | `build` | 当时根据可见牌组、遗物和设置给出的方向、组件和短板说明 |
 | `partial` | 有可用选项未评估。若仍有首选，结论仅适用于已知项 |
 | `tied` | 并列首选的零基索引列表。无并列时为空。并列时 `pick` 指向其中一项，供界面展示 |
+
+## 本机协议 v2（TCP 双向桥接）
+
+从桌面 v0.6.1 / 采集器 v0.3.0 起，在保留 UDP v1（`127.0.0.1:47321`）只读兼容的同时，新增回环 TCP v2 通道（默认 `127.0.0.1:47322`），用于低延迟双向传递局面、决策结果、策略切换与操作记录。
+
+- **帧格式**：4 字节无符号大端整数（`>I`，有效范围 `1..512000`）+ UTF-8 JSON 对象。
+- **单数据源约束**：桌面端 `--source auto`（默认）在 TCP v2 有活跃连接时仅使用 v2 作为实时数据源并丢弃同时到达的 UDP v1 包；v2 断开后自动回退至 v1。也可通过 `--source v1` 或 `--source v2` 显式指定。
+- **无界面后台与按需拉起**：可通过 `SpirePilot --serve [--serve-port 47322]` 启动无界面决策服务。Java `BridgeClient` 永不阻塞游戏主线程；若配置了 `-Dspirepilot.serverExe`、`SPIREPILOT_SERVER` 或 `%LOCALAPPDATA%\SpirePilot\server.path`，断连时异步尝试启动本机打包进程，并在退出时**只回收自己启动的进程**。
+
+| 方向与消息 `type` | 关键字段 | 语义 |
+|---|---|---|
+| Mod → 服务 `hello` | `protocol: 2`, `session`, `client` | 建立会话并协商协议版本 |
+| 服务 → Mod `hello_ack` | `protocol: 2`, `session`, `engine`, `engine_version`, `capabilities` | 确认版本与能力声明 |
+| Mod → 服务 `decision_request` | `session`, `run`, `version`, `decision_id`, `strategy_rev`, `state`, `legal_actions` | 仅在稳定局面变化或重连时发送，重复心跳不创建新决策 |
+| 服务 → Mod `decision_response` | `decision_id`, `strategy_rev`, `scene`, `status`, `ranked`, `reason`, `coverage`, `engine` | 返回排序候选；每个候选自带 `action_id`、`kind`、`executable`、`preview` 与待结算说明 |
+| 服务 → Mod `decision_stale` | `decision_id`, `strategy_rev` | 请求携带过期策略版本时通知失效，不覆盖新建议 |
+| Mod → 服务 `invalidate` | `session`, `version`, `phase` | 进入结算、切屏、拖牌或空闲时立即取消服务端计算 |
+| 双向 `set_strategy` / `strategy_ack` | `mode`, `focus`, `strategy_rev` | 切换流派策略并递增 `strategy_rev`，立即撤销旧建议 |
+| Mod → 服务 `action_event` / `action_ack` | `decision_id`, `strategy_rev`, `action_id`, `actor`, `status`, `next_version`, `reason` | 记录操作事件到 SQLite `actions` 表，保留原有 `frames` 表兼容 |

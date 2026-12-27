@@ -122,10 +122,14 @@ class Feed:
 class History:
     """The GUI thread owns the connection. Record only stable snapshots."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, check_same_thread: bool = True):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path, timeout=0.1)
+        self.db = sqlite3.connect(
+            path,
+            timeout=0.1 if check_same_thread else 1.0,
+            check_same_thread=check_same_thread,
+        )
         self.db.execute("""CREATE TABLE IF NOT EXISTS frames(
             id INTEGER PRIMARY KEY, session TEXT, version INTEGER, sent_ms INTEGER,
             snapshot TEXT NOT NULL, advice TEXT, engine TEXT, UNIQUE(session, version))""")

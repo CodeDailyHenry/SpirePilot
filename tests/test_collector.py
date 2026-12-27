@@ -15,6 +15,7 @@ from spirepilot.ironclad import RULES
 from spirepilot.model import CARDS, ENEMIES, RELICS, parse_state
 from spirepilot.planning import NEOW, SHOP_POTIONS, SHOP_RELICS
 from spirepilot.potions import POTIONS
+from spirepilot.server import DecisionTCPServer
 from spirepilot.sync import Feed
 
 
@@ -37,6 +38,34 @@ def test_java_publisher_to_python(probe_command, probe_address, sample):
             assert probe.wait(timeout=5) == 0
     assert feed.current.state == sample
     assert search(parse_state(feed.current.state)).best.outcome.won
+
+
+def test_java_tcp_bridge_to_python(java_probe, tmp_path):
+    import json
+
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    server = DecisionTCPServer(
+        ("127.0.0.1", 0), db_path=tmp_path / "probe_tcp.sqlite3"
+    ).start_background()
+    port = server.server_address[1]
+    assert port != 47322
+    try:
+        cmd = [
+            java_probe[0],
+            f"-Dspirepilot.bridgePort={port}",
+            "-Dspirepilot.noAutoSpawn=true",
+            *java_probe[1:],
+            "--tcp",
+            str(examples / "uppercut_v64.json"),
+        ]
+        output = subprocess.check_output(cmd, timeout=15, encoding="utf-8")
+        resp = json.loads(output.strip().splitlines()[-1])
+        assert resp["type"] == "decision_response"
+        assert resp["decision_id"] == "combat-1"
+        assert resp["ranked"][0]["kind"] == "PLAY_CARD"
+        assert resp["ranked"][0]["preview"]["enemy_hp_after_plan"] == 29
+    finally:
+        server.stop_background()
 
 
 def test_installed_game_choice_fields_and_neow_types(java_probe):

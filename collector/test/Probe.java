@@ -75,6 +75,33 @@ public final class Probe {
             checkApi();
             return;
         }
+        if (args[0].equals("--tcp")) {
+            int tcpPort = Integer.parseInt(System.getProperty("spirepilot.bridgePort"));
+            if (tcpPort == 47322 || tcpPort < 1 || tcpPort > 65535) {
+                throw new AssertionError("Unsafe test TCP port");
+            }
+            String json = new String(Files.readAllBytes(Paths.get(args[1])), StandardCharsets.UTF_8);
+            JsonObject state = new JsonParser().parse(json).getAsJsonObject();
+            BridgeClient client = new BridgeClient(tcpPort);
+            try {
+                long deadline = System.currentTimeMillis() + 5000;
+                while (!client.isConnected() && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(25);
+                }
+                if (!client.isConnected()) throw new AssertionError("Bridge failed to connect");
+                client.requestDecision("probe-run", 1, "combat-1", state, null);
+                while (client.latestResponse() == null && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(25);
+                }
+                JsonObject resp = client.latestResponse();
+                if (resp == null) throw new AssertionError("No decision_response received");
+                System.out.write((resp.toString() + "\n").getBytes(StandardCharsets.UTF_8));
+                System.out.flush();
+            } finally {
+                client.close();
+            }
+            return;
+        }
         String json = new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8);
         JsonObject state = new JsonParser().parse(json).getAsJsonObject();
         int port = Integer.parseInt(System.getProperty("spirepilot.probePort"));

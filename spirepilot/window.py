@@ -1,6 +1,7 @@
 """Poll a loopback socket and publish only the current view's background result."""
 
 import json
+import queue
 import socket
 import sqlite3
 import time
@@ -28,7 +29,8 @@ from .decision import evaluate
 from .model import Unsupported, parse_state
 from .planning import historical
 from .presentation import summary
-from .sync import ADDRESS, Feed
+from .server import DecisionTCPServer
+from .sync import ADDRESS, PHASES, Feed, Frame
 from .views import box, label, row
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -48,10 +50,15 @@ SCENES = [
 
 
 class Window(QWidget):
-    def __init__(self, history, address=ADDRESS):
+    def __init__(self, history, address=ADDRESS, *, tcp_address=None, source_mode="auto"):
         super().__init__()
         self.history = history
         self.feed = Feed()
+        self.source_mode = source_mode
+        self.active_source = "v1" if source_mode != "v2" else "v2"
+        self.tcp_connected = False
+        self._v2_events: queue.Queue = queue.Queue()
+        self.tcp_server: DecisionTCPServer | None = None
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="decision")
         self.job = None
         self.busy_notice = QTimer(self)
@@ -66,14 +73,27 @@ class Window(QWidget):
         self.strategy_rev = 0
         # Separate controls for live play, sandbox examples and replay experiments.
         self.strategies = [Strategy(), Strategy(), Strategy()]
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            self.sock.bind(address)
-            self.sock.setblocking(False)
-        except OSError:
-            self.sock.close()
-            self.sock = None
-            self.feed.message = f"无法监听端口 {address[1]}，请检查助手是否已运行"
+        self.sock = None
+        if source_mode != "v2":
+            self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                self.sock.bind(address)
+                self.sock.setblocking(False)
+            except OSError:
+                self.sock.close()
+                self.sock = None
+                self.feed.message = f"无法监听端口 {address[1]}，请检查助手是否已运行"
+        if tcp_address is not None and source_mode in ("auto", "v2"):
+            try:
+                self.tcp_server = DecisionTCPServer(
+                    tcp_address, db_path=None, on_event=self._v2_events.put
+                ).start_background()
+            except OSError:
+                self.tcp_server = None
+                if source_mode == "v2":
+                    self.feed.message = (
+                        f"无法监听 TCP 端口 {tcp_address[1]}，请检查后台服务是否已运行"
+                    )
 
         self.setObjectName("window")
         self.setWindowTitle(f"SpirePilot  ·  决策助手  {__version__}")
@@ -197,6 +217,8 @@ class Window(QWidget):
         focus = None if mode == "auto" else self.focus.currentData() or "strength"
         self.strategies[self.mode] = Strategy(mode, focus)
         self.strategy_rev += 1
+        if self.mode == 0 and self.tcp_server is not None and self.tcp_connected:
+            self.tcp_server.set_all_strategies(self.strategies[0])
         self.show_strategy()
         self.refresh()
 
@@ -305,7 +327,68 @@ class Window(QWidget):
 
     def tick(self):
         now = time.time_ns() // 1_000_000
-        changed = self.feed.expire(now)
+        changed = False
+        while True:
+            try:
+                event = self._v2_events.get_nowait()
+            except queue.Empty:
+                break
+            etype = event.get("type")
+            if etype == "connected":
+                self.tcp_connected = True
+                self.active_source = "v2"
+            elif etype == "disconnected":
+                self.tcp_connected = event.get("active_clients", 0) > 0
+                if not self.tcp_connected and self.source_mode == "auto":
+                    self.active_source = "v1"
+            elif etype == "invalidate" and self.active_source == "v2":
+                phase = event.get("phase", "busy")
+                if phase not in PHASES:
+                    phase = "busy"
+                frame = Frame(
+                    event.get("session") or "tcp",
+                    int(event.get("version") or 1),
+                    int(event.get("version") or 1),
+                    now,
+                    phase,
+                    None,
+                    True,
+                )
+                self.feed.current = self.feed._last = frame
+                self.feed.message = PHASES[phase]
+                changed = True
+            elif etype == "decision" and self.active_source == "v2":
+                state = event.get("state")
+                if isinstance(state, dict):
+                    frame = Frame(
+                        event.get("session") or "tcp",
+                        int(event.get("version") or 1),
+                        int(event.get("version") or 1),
+                        now,
+                        "ready",
+                        state,
+                        True,
+                    )
+                    self.feed.current = self.feed._last = frame
+                    self.feed.message = PHASES["ready"]
+                    run = state.get("run")
+                    if (
+                        isinstance(run, str)
+                        and run
+                        and self.live_run != (frame.session, run)
+                    ):
+                        self.live_run = (frame.session, run)
+                        self.strategies[0] = Strategy()
+                        if self.mode == 0:
+                            self.show_strategy()
+                    try:
+                        self.history.save(frame)
+                    except (sqlite3.Error, UnicodeError):
+                        self.error = "回放写入失败"
+                    changed = True
+
+        if self.active_source != "v2":
+            changed = self.feed.expire(now) or changed
         if self.sock:
             for _ in range(64):
                 try:
@@ -315,10 +398,14 @@ class Window(QWidget):
                 except OSError:
                     self.sock.close()
                     self.sock = None
-                    self.feed = Feed()
-                    self.feed.message = "监听中断，请重新启动助手"
-                    changed = True
+                    if self.active_source != "v2":
+                        self.feed = Feed()
+                        self.feed.message = "监听中断，请重新启动助手"
+                        changed = True
                     break
+                if self.active_source == "v2":
+                    # Enforce single live data source: ignore UDP v1 while TCP v2 is active.
+                    continue
                 if self.feed.receive(packet, now):
                     changed = True
                     if self.feed.accepts(self.feed.current):
@@ -398,6 +485,9 @@ class Window(QWidget):
         self.timer.stop()
         self.cancel()
         self.pool.shutdown(wait=False, cancel_futures=True)
+        if self.tcp_server is not None:
+            self.tcp_server.stop_background()
+            self.tcp_server = None
         if self.sock:
             self.sock.close()
         super().closeEvent(event)

@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import sqlite3
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -10,11 +11,25 @@ from .decision import evaluate
 from .model import Unsupported
 from .planning import TITLES, historical
 from .presentation import line, outcome, reason, summary
+from .server import TCP_ADDRESS, serve_forever
 from .sync import ADDRESS, History
 
 DEFAULT_DB = (
     Path(os.getenv("LOCALAPPDATA", Path.home())) / "SpirePilot" / "history.sqlite3"
 )
+
+
+def _register_packaged_server():
+    if not getattr(sys, "frozen", False):
+        return
+    try:
+        marker = (
+            Path(os.getenv("LOCALAPPDATA", Path.home())) / "SpirePilot" / "server.path"
+        )
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(str(Path(sys.executable).resolve()), encoding="utf-8")
+    except OSError:
+        return
 
 
 def analyze(raw, strategy=Strategy()):
@@ -61,8 +76,21 @@ def main():
     parser.add_argument(
         "--port", type=int, default=ADDRESS[1], help="本机 UDP 监听端口，默认 47321"
     )
+    parser.add_argument(
+        "--serve-port",
+        type=int,
+        default=TCP_ADDRESS[1],
+        help="本机 TCP v2 决策服务端口，默认 47322",
+    )
+    parser.add_argument(
+        "--source",
+        choices=("auto", "v1", "v2"),
+        default="auto",
+        help="桌面实时数据源选择，默认 auto（v2 优先，单数据源）",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="打开示例窗口")
+    mode.add_argument("--serve", action="store_true", help="启动无界面 TCP v2 决策服务")
     mode.add_argument("--analyze", type=Path, help="在终端分析 JSON 局面")
     mode.add_argument("--list", action="store_true", help="列出最近的回放")
     mode.add_argument("--replay", type=int, help="在终端重新分析指定记录")
@@ -70,7 +98,7 @@ def main():
     policy.add_argument("--prefer", choices=FOCUSES, help="分析时偏好流派")
     policy.add_argument("--lock", choices=FOCUSES, help="分析时锁定流派")
     args = parser.parse_args()
-    if not 1 <= args.port <= 65535:
+    if not 1 <= args.port <= 65535 or not 1 <= args.serve_port <= 65535:
         parser.error("无效的本机端口")
     strategy = Strategy()
     if args.prefer or args.lock:
@@ -80,6 +108,10 @@ def main():
             "prefer" if args.prefer else "lock", args.prefer or args.lock
         )
     try:
+        _register_packaged_server()
+        if args.serve:
+            serve_forever((TCP_ADDRESS[0], args.serve_port), db_path=args.db)
+            return 0
         if args.analyze:
             analyze(json.loads(args.analyze.read_text(encoding="utf-8-sig")), strategy)
             return 0
@@ -102,7 +134,12 @@ def main():
 
             app = QApplication([])
             app.setStyle("Fusion")
-            ui = Window(history, (ADDRESS[0], args.port))
+            ui = Window(
+                history,
+                (ADDRESS[0], args.port),
+                tcp_address=(TCP_ADDRESS[0], args.serve_port),
+                source_mode=args.source,
+            )
             if args.demo:
                 ui.modes[1].click()
             ui.show()
