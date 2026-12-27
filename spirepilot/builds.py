@@ -7,6 +7,7 @@ from .defect import RULES as DEFECT_RULES
 from .ironclad import RULES as IRONCLAD_RULES
 from .model import CARDS, _number, _text
 from .silent import RULES as SILENT_RULES
+from .watcher import RULES as WATCHER_RULES
 
 MODES = {"auto": "智能构筑", "prefer": "偏好流派", "lock": "锁定流派"}
 FOCUSES = {
@@ -19,16 +20,21 @@ FOCUSES = {
     "frost": "冰霜集中",
     "lightning": "雷电能力",
     "claw": "零费爪击",
+    "stance": "姿态切换",
+    "mantra": "神格真言",
+    "retain": "保留预见",
 }
 CHARACTER_FOCUSES = {
     "IRONCLAD": ("strength", "exhaust", "block"),
     "THE_SILENT": ("poison", "shiv", "discard"),
     "DEFECT": ("frost", "lightning", "claw"),
+    "WATCHER": ("stance", "mantra", "retain"),
 }
 CHARACTER_RULES = {
     "IRONCLAD": IRONCLAD_RULES,
     "THE_SILENT": SILENT_RULES,
     "DEFECT": DEFECT_RULES,
+    "WATCHER": WATCHER_RULES,
 }
 RULES = IRONCLAD_RULES
 
@@ -45,6 +51,10 @@ THEMES = {
     "frost": {"frost_src", "focus_src", "frost_payoff"},
     "lightning": {"light_src", "light_payoff", "power_payoff"},
     "claw": {"zero_atk", "claw_payoff"},
+    # Watcher
+    "stance": {"wrath_src", "calm_src", "stance_payoff"},
+    "mantra": {"mantra_src", "mantra_payoff"},
+    "retain": {"retain_card", "scry_src", "retain_payoff"},
 }
 RELIC_ROLES_BY_CHAR = {
     "IRONCLAD": {
@@ -77,6 +87,15 @@ RELIC_ROLES_BY_CHAR = {
         "Shuriken": ("claw_payoff", "手里剑"),
         "Kunai": ("claw_payoff", "苦无"),
         "Ornamental Fan": ("claw_payoff", "折扇"),
+    },
+    "WATCHER": {
+        "VioletLotus": ("stance_payoff", "紫莲花"),
+        "TeardropLocket": ("calm_src", "泪滴吊坠盒"),
+        "Damaru": ("mantra_src", "鼗鼓"),
+        "GoldenEye": ("scry_src", "黄金眼"),
+        "Melange": ("scry_src", "混合香料"),
+        "CloakClasp": ("retain_payoff", "斗篷扣"),
+        "Yang": ("stance_payoff", "二元性"),
     },
 }
 RELIC_ROLES = RELIC_ROLES_BY_CHAR["IRONCLAD"]
@@ -207,6 +226,14 @@ class Plan:
                 ),
                 "claw": evidence(n["zero_atk"], n["claw_payoff"]),
             }
+        elif character == "WATCHER":
+            # Exclude starter Eruption (1 wrath) + Vigilance (1 calm) from auto-triggering stance until a real payoff or extra stance card is drafted.
+            extra_stance = max(0, n["wrath_src"] - 1) + max(0, n["calm_src"] - 1)
+            self.support = {
+                "stance": evidence(n["stance_payoff"], extra_stance + n["stance_payoff"]),
+                "mantra": evidence(n["mantra_src"], n["mantra_payoff"] + max(0, n["mantra_src"] - 1)),
+                "retain": evidence(n["retain_card"] + n["scry_src"], n["retain_payoff"]),
+            }
         else:
             self.support = {k: 0 for k in self.allowed_focuses}
 
@@ -252,6 +279,9 @@ class Plan:
             "frost": ("frost_src", "focus_src", "frost_payoff"),
             "lightning": ("light_src", "light_payoff", "power_payoff"),
             "claw": ("zero_atk", "claw_payoff"),
+            "stance": ("wrath_src", "calm_src", "stance_payoff"),
+            "mantra": ("mantra_src", "mantra_payoff"),
+            "retain": ("retain_card", "scry_src", "retain_payoff"),
         }
         groups = []
         keep = False
@@ -264,6 +294,8 @@ class Plan:
                 seeds = self.components("poison_src", "shiv_gen", "disc_payoff", "shiv_payoff")
             elif self.character == "DEFECT":
                 seeds = self.components("focus_src", "frost_src", "light_src", "claw_payoff")
+            elif self.character == "WATCHER":
+                seeds = self.components("stance_payoff", "mantra_src", "retain_payoff", "scry_src")
             else:
                 seeds = self.components("source", "payoff", "store", "multi", "burn")
             groups.append("方向未定 · " + (seeds or "先补基础能力"))
@@ -289,6 +321,13 @@ class Plan:
                 missing.append("雷电/能力收益")
             if "claw" in self.focus and not self.count["claw_payoff"]:
                 missing.append("零费回收核心")
+        elif self.character == "WATCHER":
+            if "stance" in self.focus and not self.count["stance_payoff"]:
+                missing.append("姿态切换收益")
+            if "mantra" in self.focus and self.count["mantra_src"] < 2:
+                missing.append("稳定真言源")
+            if "retain" in self.focus and not self.count["retain_payoff"]:
+                missing.append("保留/预见收益")
         gaps = "、".join(missing) or "基础能力齐备，注意精简"
         message = (
             (self.pivot + "\n" if self.pivot else "")
@@ -347,6 +386,24 @@ class Plan:
                 return -10, "零费牌密度不足，单拿收益有限。"
             if "zero_atk" in roles and n["claw_payoff"]:
                 return 24, f"零费牌可直接被{self.components('claw_payoff')}回收或强化。"
+            return 0, ""
+        if self.character == "WATCHER":
+            if "stance_payoff" in roles and (n["wrath_src"] or n["calm_src"]):
+                return 26, f"配合{self.components('wrath_src', 'calm_src')}频繁切换姿态获益。"
+            if roles & {"wrath_src", "calm_src"} and n["stance_payoff"]:
+                return 24, f"低费切姿态直接触发{self.components('stance_payoff')}。"
+            if "mantra_payoff" in roles:
+                if n["mantra_src"]:
+                    return 28, f"配合{self.components('mantra_src')}放大真言与神格收益。"
+                return -8, "缺少持续真言源，爆发依赖单卡。"
+            if "mantra_src" in roles and (n["mantra_src"] or n["mantra_payoff"]):
+                return 22, f"与{self.components('mantra_src', 'mantra_payoff')}加速进入神格。"
+            if "retain_payoff" in roles:
+                if n["retain_card"] or n["scry_src"]:
+                    return 26, f"配合{self.components('retain_card', 'scry_src')}发挥保留与预见联动。"
+                return -10, "保留或预见组件不足，单拿收益有限。"
+            if roles & {"retain_card", "scry_src"} and n["retain_payoff"]:
+                return 20, f"可直接触发{self.components('retain_payoff')}。"
             return 0, ""
 
         # Ironclad synergy rules
@@ -465,16 +522,22 @@ class Plan:
             elif needed:
                 score += 8
                 reason += "补足" + "、".join(needed) + "。"
-            elif "starter" in roles and cid not in {"Bash", "Neutralize", "Zap", "Dualcast"}:
+            elif "starter" in roles and cid not in {
+                "Bash",
+                "Neutralize",
+                "Zap",
+                "Dualcast",
+                "Eruption",
+            }:
                 reason += "基础牌提升有限。"
             return score, reason
         if matches:
             return None, f"保留{focus}核心，永久移出会削弱现有配合。"
-        if cid in {"Strike_R", "Strike_G", "Strike_B"}:
+        if cid in {"Strike_R", "Strike_G", "Strike_B", "Strike_P"}:
             if cid == "Strike_R" and self.copies["Perfected Strike"]:
                 return 45, "删打击会降低完美打击的伤害，谨慎精简。"
             return 85 - 10 * level, "精简基础打击，提高关键牌上手率。"
-        if cid in {"Defend_R", "Defend_G", "Defend_B"}:
+        if cid in {"Defend_R", "Defend_G", "Defend_B", "Defend_P"}:
             if "defense" in self.gaps:
                 return 54, "仍缺防守，移除后要补格挡。"
             return 72 - 10 * level, "已有其他防守，可精简基础牌。"

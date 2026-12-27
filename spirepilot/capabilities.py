@@ -1,6 +1,6 @@
 """Declarative capability registry by character, act, scene, and run goal."""
 
-SUPPORTED_CHARACTERS = frozenset({"IRONCLAD", "THE_SILENT", "DEFECT"})
+SUPPORTED_CHARACTERS = frozenset({"IRONCLAD", "THE_SILENT", "DEFECT", "WATCHER"})
 CHARACTER_NAMES = {
     "IRONCLAD": "铁甲战士",
     "THE_SILENT": "静默猎手",

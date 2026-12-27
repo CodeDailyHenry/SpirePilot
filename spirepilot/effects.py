@@ -105,6 +105,29 @@ HIGH_VALUE_CARDS = {
     "Hyperbeam",
     "Hologram",
     "Genetic Algorithm",
+    # Watcher
+    "Eruption",
+    "Vigilance",
+    "Tantrum",
+    "Adaptation",
+    "MentalFortress",
+    "TalkToTheHand",
+    "Wallop",
+    "FearNoEvil",
+    "InnerPeace",
+    "EmptyMind",
+    "EmptyFist",
+    "Halt",
+    "CutThroughFate",
+    "Vault",
+    "Scrawl",
+    "LessonLearned",
+    "Blasphemy",
+    "Omniscience",
+    "Meditate",
+    "ThirdEye",
+    "WheelKick",
+    "Ragnarok",
 }
 DRAW_FOLLOWUPS = {
     "Pommel Strike",
@@ -134,17 +157,33 @@ DRAW_FOLLOWUPS = {
     "Reboot",
     "Fission",
     "Scrape",
+    "CutThroughFate",
+    "EmptyMind",
+    "InnerPeace",
+    "Sanctity",
+    "Scrawl",
+    "WheelKick",
+    "Insight",
 }
 
 
 def _upgrade_value(card: Card) -> int:
     if card.rule.get("cheaper") and card.cost > 0:
         return 38
-    if card.id == "Bash":
-        return 32
+    if card.id in {"Bash", "Eruption"}:
+        return 34
     if card.kind == "power" or card.id in HIGH_VALUE_CARDS:
         return 30
-    if card.id not in {"Strike_R", "Defend_R", "Strike_G", "Defend_G", "Strike_B", "Defend_B"}:
+    if card.id not in {
+        "Strike_R",
+        "Defend_R",
+        "Strike_G",
+        "Defend_G",
+        "Strike_B",
+        "Defend_B",
+        "Strike_P",
+        "Defend_P",
+    }:
         return 22
     return 14
 
@@ -163,7 +202,16 @@ def _exhaust_value(card: Card) -> int:
         return 35
     if cid == "Sentinel":
         return 0
-    if cid in {"Strike_R", "Defend_R", "Strike_G", "Defend_G", "Strike_B", "Defend_B"}:
+    if cid in {
+        "Strike_R",
+        "Defend_R",
+        "Strike_G",
+        "Defend_G",
+        "Strike_B",
+        "Defend_B",
+        "Strike_P",
+        "Defend_P",
+    }:
         return 14 if not card.upgrades else 8
     if card.kind == "power":
         return -55
@@ -180,7 +228,16 @@ def _discard_value(card: Card) -> int:
         return 34
     if cid in {"Dazed", "AscendersBane", "Clumsy", "Slimed"}:
         return 20
-    if cid in {"Strike_R", "Defend_R", "Strike_G", "Defend_G", "Strike_B", "Defend_B"}:
+    if cid in {
+        "Strike_R",
+        "Defend_R",
+        "Strike_G",
+        "Defend_G",
+        "Strike_B",
+        "Defend_B",
+        "Strike_P",
+        "Defend_P",
+    }:
         return 10
     if card.kind == "power" or cid in HIGH_VALUE_CARDS:
         return -18
@@ -224,6 +281,11 @@ class Resolution:
         self.frost_channeled = state.frost_channeled
         self.lightning_channeled = state.lightning_channeled
         self.echo_used = state.echo_used
+        self.stance = state.stance
+        self.mantra_gained = state.mantra_gained
+        self.last_card_type = state.last_card_type
+        self.vaulted = state.vaulted
+        self.turn_ended = state.turn_ended
         self.pending = list(state.pending)
         self.opaque = state.opaque
         self.info_draws = state.info_draws
@@ -293,6 +355,11 @@ class Resolution:
             frost_channeled=self.frost_channeled,
             lightning_channeled=self.lightning_channeled,
             echo_used=self.echo_used,
+            stance=self.stance,
+            mantra_gained=self.mantra_gained,
+            last_card_type=self.last_card_type,
+            vaulted=self.vaulted,
+            turn_ended=self.turn_ended,
         )
 
     def wait(self, why, *, opaque=False):
@@ -340,6 +407,59 @@ class Resolution:
     def gain_energy(self, amount):
         self.energy = min(99, self.energy + amount)
         self.trace.append(f"能量 +{amount}")
+
+    def change_stance(self, new_stance: str):
+        if new_stance == self.stance:
+            return
+        if "CannotChangeStancePower" in self.buffs:
+            self.trace.append("当前无法切换姿态")
+            return
+        old = self.stance
+        self.stance = new_stance
+        label = {"Neutral": "无姿态", "Calm": "平静", "Wrath": "愤怒", "Divinity": "神格"}[new_stance]
+        self.trace.append(f"切换姿态 → {label}")
+        if old == "Calm":
+            gain = 3 if self.has_relic("VioletLotus") else 2
+            self.gain_energy(gain)
+        if new_stance == "Divinity":
+            self.gain_energy(3)
+        if self.buffs.get("Controlled", 0) > 0:
+            self.gain_block(self.buffs["Controlled"])
+        if new_stance == "Wrath" and self.buffs.get("Adaptation", 0) > 0:
+            self.draw(self.buffs["Adaptation"])
+        if old == "Wrath" or new_stance == "Wrath":
+            for i in self.living():
+                self.refresh_intent(i)
+
+    def gain_mantra(self, amount: int):
+        if amount <= 0:
+            return
+        self.mantra_gained += amount
+        total = self.buffs.get("Mantra", 0) + amount
+        self.trace.append(f"真言 +{amount}")
+        if total >= 10:
+            rem = total % 10
+            if rem > 0:
+                self.buffs["Mantra"] = rem
+            else:
+                self.buffs.pop("Mantra", None)
+            self.change_stance("Divinity")
+        else:
+            self.buffs["Mantra"] = total
+
+    def scry(self, amount: int):
+        if amount <= 0:
+            return
+        if self.has_relic("GoldenEye"):
+            amount += 2
+        if self.buffs.get("Nirvana", 0) > 0:
+            self.gain_block(self.buffs["Nirvana"])
+        if self.draw_count == 0:
+            self.trace.append("抽牌堆为空，预见无牌可看")
+            return
+        if not self.suppress_info:
+            self.wait(f"预见 {amount} 张")
+            self.info_bonus += 24 + 8 * min(amount, 4)
 
     def _make_orb(self, kind: str, *, dark_evoke: int | None = None) -> Orb:
         if kind == "Lightning":
@@ -728,6 +848,10 @@ class Resolution:
         # Enemy Thorns (Spiker) triggers on every normal attack hit.
         if normal and e.thorns > 0 and self.hp > 0:
             self.take_damage(e.thorns, f"{e.name} 荆棘")
+        # Talk to the Hand (BlockReturnPower) grants block on every normal attack hit.
+        if normal and e.block_return > 0 and self.hp > 0:
+            if "NoBlockPower" not in self.buffs:
+                self.gain_block(e.block_return)
         if lost <= 0:
             return 0
         if new_hp == 0:
@@ -811,8 +935,13 @@ class Resolution:
     def gain_block(self, amount):
         self.block = min(999, self.block + amount)
         self.trace.append(f"格挡 {self.block}")
-        if amount > 0 and "Juggernaut" in self.buffs:
-            self.block_triggers += 1
+        if amount > 0:
+            if "Juggernaut" in self.buffs:
+                self.block_triggers += 1
+            if self.buffs.get("WaveOfTheHandPower", 0) > 0:
+                weak_amt = self.buffs["WaveOfTheHandPower"]
+                for i in self.living():
+                    self.debuff(i, "weak", weak_amt)
 
     def resolve_block_triggers(self):
         # Juggernaut queues its target selection after the card's own actions.
@@ -864,6 +993,7 @@ class Resolution:
             self.vulnerable,
             self.has_relic("Odd Mushroom"),
             self.has_relic("Paper Crane"),
+            self.stance == "Wrath",
         )
         self.enemies[i] = replace(e, incoming=hit * e.hits)
 
@@ -879,6 +1009,8 @@ class Resolution:
             "choke": "勒脖",
             "corpse_explosion": "尸爆",
             "lockon": "跟踪锁定",
+            "block_return": "以手拒之",
+            "mark": "印记",
         }[kind]
         if e.artifact:
             self.enemies[i] = replace(e, artifact=e.artifact - 1, stripped=e.stripped + 1)
@@ -908,8 +1040,14 @@ class Resolution:
             self.enemies[i] = replace(e, corpse_explosion=e.corpse_explosion + amount)
         elif kind == "lockon":
             self.enemies[i] = replace(e, lockon=e.lockon + amount)
+        elif kind == "block_return":
+            self.enemies[i] = replace(e, block_return=e.block_return + amount)
+        elif kind == "mark":
+            self.enemies[i] = replace(e, mark=e.mark + amount)
 
     def add_card(self, card):
+        if "MasterRealityPower" in self.buffs and card.upgrades == 0:
+            card = replace(card, upgrades=1)
         if len(self.hand) < 10:
             # Reserve slots 1..10 for real cards in the source snapshot.
             slot = max((c.slot for c in self.hand if c.slot > 10), default=10) + 1
@@ -1096,6 +1234,12 @@ class Resolution:
                 base = self.frost_channeled * rule["per_frost"][level]
             else:
                 base = card.base_damage
+        elif rule.get("bowling"):
+            hits = len(self.living())
+        elif rule.get("brilliance"):
+            base += self.mantra_gained
+        elif rule.get("expunger"):
+            hits = max(1, card.magic)
         if rule.get("strip_block") and targets:
             for i in targets:
                 if self.enemies[i].block > 0:
@@ -1125,7 +1269,13 @@ class Resolution:
         for i in targets:
             e = self.enemies[i]
             hit = attack_damage(
-                raw, self.state.weak, e.vulnerable, paper_frog, pen_nib, double_damage
+                raw,
+                self.state.weak,
+                e.vulnerable,
+                paper_frog,
+                pen_nib,
+                double_damage,
+                self.stance,
             )
             if e.slow > 0:
                 hit = hit * (10 + e.slow) // 10
@@ -1158,6 +1308,14 @@ class Resolution:
             heal = self.heal_hp(drained)
             if not heal:
                 self.trace.append("回复 0 生命")
+        if rule.get("wallop") and drained > 0:
+            if "NoBlockPower" not in self.buffs:
+                self.gain_block(drained)
+        if rule.get("lesson") and targets:
+            for i in targets:
+                if not self.enemies[i].hp:
+                    self.setup += 160
+                    self.trace.append("勤学精进斩杀，永久升级牌组 1 张牌")
         if card.id == "Unload":
             non_attacks = [c for c in self.hand if c.kind != "attack"]
             if non_attacks:
@@ -1293,6 +1451,9 @@ class Resolution:
             if self.has_relic("Nunchaku") and self._bump_relic("Nunchaku", 10):
                 self.trace.append("双截棍触发")
                 self.gain_energy(1)
+            if self.has_relic("Yang"):
+                self.trace.append("二元性触发")
+                self.gain_dexterity(1, temporary=True)
         if self.has_relic("InkBottle") and self._bump_relic("InkBottle", 10):
             self.trace.append("墨水瓶触发")
             self.draw(1)
@@ -1406,6 +1567,38 @@ class Resolution:
             nd = rule["next_draw"]
             self.buffs["Draw Card"] = self.buffs.get("Draw Card", 0) + nd
             self.trace.append(f"下回合额外抽 {nd} 张")
+        if "next_draw_pair" in rule:
+            nd = rule["next_draw_pair"][level]
+            self.buffs["Draw Card"] = self.buffs.get("Draw Card", 0) + nd
+            self.trace.append(f"下回合额外抽 {nd} 张")
+        if "wrath_block" in rule and self.stance == "Wrath":
+            if "NoBlockPower" not in self.buffs:
+                wb = max(0, rule["wrath_block"][level] + self.dexterity)
+                if self.state.frail:
+                    wb = wb * 3 // 4
+                self.gain_block(wb)
+        if "spirit_shield" in rule:
+            if "NoBlockPower" in self.buffs:
+                self.trace.append("无法获得格挡")
+            else:
+                per = rule["spirit_shield"][level]
+                sb = max(0, len(self.hand) * per + self.dexterity)
+                if self.state.frail:
+                    sb = sb * 3 // 4
+                self.gain_block(sb)
+        if "mantra" in rule:
+            self.gain_mantra(rule["mantra"][level])
+        if "add_card" in rule:
+            gen_id = rule["add_card"]
+            gen_cost = 1 if gen_id in {"Smite", "Safety"} else 0
+            self.add_card(Card(0, gen_id, gen_cost, 0))
+            self.trace.append(f"手牌加入 1 张{gen_id}")
+        if "shuffle_special" in rule:
+            sp_name, sp_val = rule["shuffle_special"]
+            if self.draw_count is not None:
+                self.draw_count += 1
+            self.setup += sp_val
+            self.trace.append(f"抽牌堆洗入 {sp_name}")
         if "add_shivs" in rule:
             n = rule["add_shivs"][level]
             for _ in range(n):
@@ -1417,11 +1610,104 @@ class Resolution:
             self.attack(card, targets, paid)
             if not self.hp:
                 return
-        for effect in ("weak", "vulnerable", "disarm", "temp_disarm", "choke", "lockon"):
+        for effect in (
+            "weak",
+            "vulnerable",
+            "disarm",
+            "temp_disarm",
+            "choke",
+            "lockon",
+            "block_return",
+        ):
             if effect in rule:
                 for i in targets:
                     if self.enemies[i].hp:
                         self.debuff(i, effect, rule[effect][level])
+        if "if_prev_skill_vuln" in rule and target is not None and self.enemies[target].hp:
+            if self.last_card_type == "skill":
+                self.debuff(target, "vulnerable", rule["if_prev_skill_vuln"][level])
+        if "if_prev_attack_weak" in rule and target is not None and self.enemies[target].hp:
+            if self.last_card_type == "attack":
+                self.debuff(target, "weak", rule["if_prev_attack_weak"][level])
+        if "if_prev_attack_energy" in rule:
+            if self.last_card_type == "attack":
+                self.gain_energy(rule["if_prev_attack_energy"])
+        if "if_prev_skill_draw" in rule:
+            if self.last_card_type == "skill":
+                self.draw(rule["if_prev_skill_draw"])
+        if "mark" in rule and target is not None:
+            if self.enemies[target].hp:
+                self.debuff(target, "mark", rule["mark"][level])
+            for i in list(self.living()):
+                if self.enemies[i].mark > 0:
+                    self.lose_enemy_hp(i, self.enemies[i].mark, "点穴印记")
+        if "judgement" in rule and target is not None:
+            thresh = rule["judgement"][level]
+            e = self.enemies[target]
+            if e.hp and e.hp <= thresh:
+                # Judgement directly sets HP to 0 bypassing Block and Intangible.
+                self.enemies[target] = replace(e, hp=0)
+                self.trace.append(f"审判直接斩杀 {e.name}")
+                self._on_enemy_killed(target, e)
+            else:
+                self.trace.append(f"目标生命高于 {thresh}，审判无效")
+        if "stance" in rule:
+            self.change_stance(rule["stance"])
+        if rule.get("fear_calm") and target is not None and self.enemies[target].hits:
+            self.change_stance("Calm")
+        if "indignation" in rule:
+            if self.stance == "Wrath":
+                for i in self.living():
+                    self.debuff(i, "vulnerable", rule["indignation"][level])
+            else:
+                self.change_stance("Wrath")
+        if "inner_peace" in rule:
+            if self.stance == "Calm":
+                self.draw(rule["inner_peace"][level])
+            else:
+                self.change_stance("Calm")
+        if rule.get("end_turn_death"):
+            self.buffs["EndTurnDeath"] = 1
+            self.trace.append("下回合开始时死亡")
+        if "scry" in rule:
+            self.scry(rule["scry"][level])
+        if rule.get("collect"):
+            eff = paid + (2 if self.has_relic("Chemical X") else 0) + level
+            if eff > 0:
+                self.buffs["Collect"] = self.buffs.get("Collect", 0) + eff
+                self.trace.append(f"下 {eff} 回合各获得 1 张奇迹+")
+            else:
+                self.trace.append("收集强度为 0")
+        if rule.get("conjure_blade"):
+            eff = paid + (2 if self.has_relic("Chemical X") else 0) + level
+            if self.draw_count is not None:
+                self.draw_count += 1
+            self.setup += 16 + eff * 18
+            self.trace.append(f"抽牌堆加入 {eff} 段灭除之刃")
+        if "meditate" in rule:
+            n = rule["meditate"][level]
+            if self.discard_count != 0 and not self.suppress_info:
+                self.wait(f"从弃牌堆取回 {n} 张牌保留")
+                self.info_bonus += 32 * n
+        if rule.get("omniscience"):
+            if self.draw_count == 0:
+                self.trace.append("抽牌堆为空，无法通晓万物")
+            elif not self.suppress_info:
+                self.wait("从抽牌堆选择一张牌打出两次并消耗")
+                self.info_bonus += 160
+        if rule.get("foreign_influence") and not self.suppress_info:
+            self.wait("三选一任意职业攻击牌")
+            self.info_bonus += 95 if level else 68
+        if "wish" in rule and not self.suppress_info:
+            self.wait("许愿选择多层护甲、力量或金币")
+            self.info_bonus += 135 + 15 * level
+        if rule.get("vault"):
+            self.vaulted = True
+            self.turn_ended = True
+            self.trace.append("跳过敌方回合，立即获得额外回合")
+        if rule.get("end_turn_now"):
+            self.turn_ended = True
+            self.trace.append("立即结束本回合")
         if "eye_weak" in rule and target is not None and self.enemies[target].hp:
             if self.enemies[target].hits:
                 self.debuff(target, "weak", rule["eye_weak"][level])
@@ -1775,10 +2061,19 @@ class Resolution:
                 if self.hp > 0:
                     self._on_card_triggers(card, sharp_hide2, choked_before2)
                     self.resolve_block_triggers()
+        if card.kind == "attack" and self.buffs.get("FreeAttackPower", 0) > 0:
+            rem_free = self.buffs["FreeAttackPower"] - 1
+            if rem_free > 0:
+                self.buffs["FreeAttackPower"] = rem_free
+            else:
+                self.buffs.pop("FreeAttackPower", None)
         if self.hp > 0:
             if rule_exhausts(card, self.buffs, self.relics):
                 self.trace.append("消耗")
                 self.exhaust(card)
+            elif card.rule.get("to_draw"):
+                if self.draw_count is not None:
+                    self.draw_count += 1
             elif card.kind != "power":
                 if self.buffs.get("Rebound", 0) > 0 and card.id != "Rebound":
                     self.buffs["Rebound"] -= 1
@@ -1790,6 +2085,7 @@ class Resolution:
                     self.trace.append(f"弹回将{card.name}置顶抽牌堆")
                 elif self.discard_count is not None:
                     self.discard_count += 1
+            self.last_card_type = card.kind
             self.resolve_block_triggers()
         if not self.living() and self.hp > 0:
             # A deterministic kill ends combat before a subsequent draw matters.
@@ -1912,6 +2208,16 @@ class Resolution:
                     self.channel_orb("Dark")
             else:
                 self.trace.append("没有充能球栏位")
+        elif kind == "miracle":
+            for _ in range(potency):
+                self.add_card(Card(0, "Miracle", 0, 0))
+            self.trace.append(f"手牌加入 {potency} 张奇迹")
+        elif kind == "divinity":
+            self.change_stance("Divinity")
+        elif kind == "stance_choose":
+            if not self.suppress_info:
+                self.wait("选择进入平静或愤怒姿态")
+                self.info_bonus += 105
         self.resolve_block_triggers()
         if not self.living() and self.hp > 0:
             self.pending.clear()
@@ -1930,6 +2236,14 @@ class Resolution:
             self.gain_block(self.buffs["Metallicize"])
         if "Plated Armor" in self.buffs:
             self.gain_block(self.buffs["Plated Armor"])
+        if self.stance == "Calm" and self.buffs.get("LikeWaterPower", 0) > 0:
+            self.gain_block(self.buffs["LikeWaterPower"])
+        if self.has_relic("CloakClasp") and self.hand:
+            self.gain_block(len(self.hand))
+        if self.buffs.get("OmegaPower", 0) > 0:
+            omega = self.buffs["OmegaPower"]
+            for i in list(self.living()):
+                self.deal(i, omega, normal=False)
         # Defect End-of-Turn Orb Passives (Gold-Plated Cables triggers rightmost orb twice).
         if self.orbs:
             if self.has_relic("Cables"):
@@ -1965,6 +2279,9 @@ class Resolution:
             burn += self.buffs["Constricted"]
         self.resolve_block_triggers()
         if not self.living():
+            return 0
+        # Vault skips the enemy turn completely (no enemy attacks or poison ticks).
+        if self.vaulted:
             return 0
         # Poison ticks at the start of the enemy's turn, BEFORE enemies execute their intents.
         for i in list(self.living()):

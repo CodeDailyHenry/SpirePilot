@@ -1,0 +1,46 @@
+{
+  "run": "example-watcher-stance",
+  "character": "WATCHER",
+  "act": 1,
+  "floor": 10,
+  "turn": 2,
+  "ascension": 0,
+  "draw_count": 7,
+  "discard_count": 2,
+  "exhume_count": 0,
+  "strike_count": 4,
+  "cards_played": 0,
+  "stance": "Calm",
+  "mantra_gained": 0,
+  "last_card_type": "",
+  "player": {
+    "hp": 66,
+    "max_hp": 72,
+    "energy": 2,
+    "block": 0,
+    "powers": {"Controlled": 4}
+  },
+  "relics": [
+    {"id": "PureWater", "counter": -1}
+  ],
+  "hand": [
+    {"id": "Eruption", "cost": 1, "upgrades": 1},
+    {"id": "EmptyFist", "cost": 1, "upgrades": 1},
+    {"id": "Strike_P", "cost": 1, "upgrades": 0},
+    {"id": "Defend_P", "cost": 1, "upgrades": 0}
+  ],
+  "enemies": [
+    {
+      "id": "Cultist",
+      "name": "邪教徒",
+      "hp": 48,
+      "max_hp": 50,
+      "block": 0,
+      "intent": "ATTACK",
+      "damage": 14,
+      "hits": 1,
+      "attack_base": 14,
+      "powers": {}
+    }
+  ]
+}

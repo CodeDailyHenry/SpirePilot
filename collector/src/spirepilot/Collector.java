@@ -46,7 +46,7 @@ public final class Collector implements PostUpdateSubscriber {
     private boolean loggedError;
 
     public static void initialize() {
-        DebugLog.log("INIT SpirePilot Mod v0.4.3");
+        DebugLog.log("INIT SpirePilot Mod v0.4.4");
         Collector collector = new Collector();
         BaseMod.subscribe(collector);
         BaseMod.subscribe(collector.hud);
@@ -422,6 +422,20 @@ public final class Collector implements PostUpdateSubscriber {
             if (frostChanneled > 0) obj.addProperty("frost_channeled", frostChanneled);
             if (lightningChanneled > 0) obj.addProperty("lightning_channeled", lightningChanneled);
         }
+        if (player.stance != null && player.stance.ID != null && !"Neutral".equals(player.stance.ID)) {
+            obj.addProperty("stance", player.stance.ID);
+        }
+        if (AbstractDungeon.actionManager.mantraGained > 0) {
+            obj.addProperty("mantra_gained", AbstractDungeon.actionManager.mantraGained);
+        }
+        if (AbstractDungeon.actionManager.cardsPlayedThisCombat != null
+                && !AbstractDungeon.actionManager.cardsPlayedThisCombat.isEmpty()) {
+            AbstractCard last = AbstractDungeon.actionManager.cardsPlayedThisCombat.get(
+                    AbstractDungeon.actionManager.cardsPlayedThisCombat.size() - 1);
+            if (last != null && last.type != null) {
+                obj.addProperty("last_card_type", last.type.name().toLowerCase());
+            }
+        }
 
         JsonArray potions = new JsonArray();
         for (int i = 0; i < player.potions.size(); i++) {
@@ -448,6 +462,9 @@ public final class Collector implements PostUpdateSubscriber {
             item.addProperty("upgrades", card.timesUpgraded);
             item.addProperty("base_damage", card.baseDamage);
             item.addProperty("base_block", card.baseBlock);
+            if ("Expunger".equals(card.cardID)) {
+                item.addProperty("base_magic", card.magicNumber);
+            }
             hand.add(item);
         }
         obj.add("hand", hand);

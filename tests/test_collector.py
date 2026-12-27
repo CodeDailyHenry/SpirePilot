@@ -19,6 +19,7 @@ from spirepilot.potions import POTIONS
 from spirepilot.server import DecisionTCPServer
 from spirepilot.silent import RULES as SILENT_RULES
 from spirepilot.sync import Feed
+from spirepilot.watcher import RULES as WATCHER_RULES
 
 
 def test_java_publisher_to_python(probe_command, probe_address, sample):
@@ -243,6 +244,54 @@ def test_selection_ids_match_installed_defect_cards():
     assert len(ids) == 75
     assert ids == set(DEFECT_RULES)
     assert ids == {cid for cid, rule in CARDS.items() if rule.get("color") == "blue"}
+
+
+def test_selection_ids_match_installed_watcher_and_temp_cards():
+    """Verify all 75 purple Watcher cards and all 9 tempCards against desktop-1.0.jar."""
+    javap = Path(os.environ.get("JAVA_HOME", "")) / "bin/javap.exe"
+    game = (
+        Path(os.environ.get("STEAMAPPS", "D:/steam/steamapps"))
+        / "common/SlayTheSpire/desktop-1.0.jar"
+    )
+    if not (javap.is_file() and game.is_file()):
+        pytest.skip("Needs the Steam game and JDK javap to check card IDs")
+    with zipfile.ZipFile(game) as jar:
+        purple_classes = [
+            name[:-6].replace("/", ".")
+            for name in jar.namelist()
+            if name.startswith("com/megacrit/cardcrawl/cards/purple/")
+            and name.endswith(".class")
+            and "$" not in name
+        ]
+        temp_classes = [
+            name[:-6].replace("/", ".")
+            for name in jar.namelist()
+            if name.startswith("com/megacrit/cardcrawl/cards/tempCards/")
+            and name.endswith(".class")
+            and "$" not in name
+        ]
+    out_p = subprocess.check_output(
+        [javap, "-constants", "-classpath", game, *purple_classes], timeout=30
+    )
+    purple_ids = {
+        cid.decode("ascii")
+        for cid in re.findall(rb'String ID = "([^"]+)";', out_p)
+    } - {"Discipline", "Unraveling"}
+    assert len(purple_ids) == 75
+    assert purple_ids == set(WATCHER_RULES)
+    assert purple_ids == {
+        cid for cid, rule in CARDS.items() if rule.get("color") == "purple"
+    }
+
+    out_t = subprocess.check_output(
+        [javap, "-constants", "-classpath", game, *temp_classes], timeout=30
+    )
+    temp_ids = {
+        cid.decode("ascii")
+        for cid in re.findall(rb'String ID = "([^"]+)";', out_t)
+    }
+    assert len(temp_ids) == 9
+    assert temp_ids <= set(CARDS)
 
 
 def test_act1_to_act3_constants_match_installed_game_jar():

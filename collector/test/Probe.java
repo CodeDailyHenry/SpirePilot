@@ -115,13 +115,22 @@ public final class Probe {
         gameClass("ui.buttons.EndTurnButton").getMethod("disable", boolean.class);
         if (!Modifier.isPublic(gameClass("actions.GameActionManager").getField("cardQueue").getModifiers())
                 || !Modifier.isPublic(gameClass("actions.GameActionManager").getField("totalDiscardedThisTurn").getModifiers())
-                || !Modifier.isPublic(gameClass("actions.GameActionManager").getField("orbsChanneledThisCombat").getModifiers())) {
+                || !Modifier.isPublic(gameClass("actions.GameActionManager").getField("orbsChanneledThisCombat").getModifiers())
+                || !Modifier.isPublic(gameClass("actions.GameActionManager").getField("mantraGained").getModifiers())
+                || !Modifier.isPublic(gameClass("actions.GameActionManager").getField("cardsPlayedThisCombat").getModifiers())) {
             throw new AssertionError("GameActionManager fields");
         }
         Class<?> playerCls = gameClass("characters.AbstractPlayer");
         if (!Modifier.isPublic(playerCls.getField("maxOrbs").getModifiers())
-                || !Modifier.isPublic(playerCls.getField("orbs").getModifiers())) {
-            throw new AssertionError("AbstractPlayer orb fields");
+                || !Modifier.isPublic(playerCls.getField("orbs").getModifiers())
+                || !Modifier.isPublic(playerCls.getField("stance").getModifiers())) {
+            throw new AssertionError("AbstractPlayer orb/stance fields");
+        }
+        if (!Modifier.isPublic(gameClass("stances.AbstractStance").getField("ID").getModifiers())) {
+            throw new AssertionError("AbstractStance.ID");
+        }
+        if (!Modifier.isPublic(gameClass("cards.AbstractCard").getField("magicNumber").getModifiers())) {
+            throw new AssertionError("AbstractCard.magicNumber");
         }
         Class<?> orbCls = gameClass("orbs.AbstractOrb");
         for (String name : new String[]{"ID", "evokeAmount", "passiveAmount"}) {

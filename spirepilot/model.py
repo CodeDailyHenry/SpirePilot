@@ -182,6 +182,16 @@ RELICS = {
     "Nuclear Battery",
     "Runic Capacitor",
     "Symbiotic Virus",
+    # Watcher class relics (verified via desktop-1.0.jar)
+    "PureWater",
+    "HolyWater",
+    "Damaru",
+    "Yang",
+    "GoldenEye",
+    "CloakClasp",
+    "Melange",
+    "TeardropLocket",
+    "VioletLotus",
 }
 ENEMIES = {
     # Act I (Exordium: 25)
@@ -344,6 +354,28 @@ PLAYER_EXTRA_POWERS = {
     "Equilibrium",
     "Conserve",
     "Draw",
+    # Watcher player powers (verified via desktop-1.0.jar)
+    "Mantra",
+    "Adaptation",
+    "Controlled",
+    "Nirvana",
+    "LikeWaterPower",
+    "DevaForm",
+    "DevotionPower",
+    "EstablishmentPower",
+    "BattleHymn",
+    "Study",
+    "WireheadingPower",
+    "OmegaPower",
+    "MasterRealityPower",
+    "WaveOfTheHandPower",
+    "CannotChangeStancePower",
+    "WrathNextTurnPower",
+    "Collect",
+    "NoSkills",
+    "EnergyDownPower",
+    "AngelForm",
+    "Vault",
 }
 ENEMY_POWERS = {
     "Strength",
@@ -388,8 +420,12 @@ ENEMY_POWERS = {
     "Shackled",
     # Defect enemy powers (verified via desktop-1.0.jar)
     "Lockon",
+    # Watcher enemy powers (verified via desktop-1.0.jar)
+    "BlockReturnPower",
+    "PathToVictoryPower",
 }
 ORB_KINDS = {"Lightning", "Frost", "Dark", "Plasma"}
+STANCES = {"Neutral", "Calm", "Wrath", "Divinity"}
 
 
 class Unsupported(ValueError):
@@ -404,6 +440,7 @@ class Card:
     upgrades: int
     rampage: int = 0
     extra_block: int = 0
+    magic: int = 0
 
     @property
     def rule(self):
@@ -506,6 +543,8 @@ class Enemy:
     choked: int = 0
     corpse_explosion: int = 0
     lockon: int = 0
+    block_return: int = 0
+    mark: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -556,6 +595,11 @@ class State:
     frost_channeled: int = 0
     lightning_channeled: int = 0
     echo_used: int = 0
+    stance: str = "Neutral"
+    mantra_gained: int = 0
+    last_card_type: str = ""
+    vaulted: bool = False
+    turn_ended: bool = False
 
     def has_relic(self, rid: str) -> bool:
         return any(name == rid for name, _ in self.relics)
@@ -567,17 +611,28 @@ class State:
         return None
 
 
-def intent_damage(base, weak, vulnerable, odd_mushroom=False, paper_crane=False):
+def intent_damage(
+    base, weak, vulnerable, odd_mushroom=False, paper_crane=False, wrath=False
+):
     weak_num = 12 if (weak and paper_crane) else (15 if weak else 20)
     vuln_num = 5 if (vulnerable and odd_mushroom) else (6 if vulnerable else 4)
-    return max(0, base) * weak_num * vuln_num // 80
+    stance_num = 2 if wrath else 1
+    return max(0, base) * stance_num * weak_num * vuln_num // 80
 
 
 def attack_damage(
-    base, weak, vulnerable, paper_frog=False, pen_nib=False, double_damage=False
+    base,
+    weak,
+    vulnerable,
+    paper_frog=False,
+    pen_nib=False,
+    double_damage=False,
+    stance="Neutral",
 ):
+    stance_mult = 3 if stance == "Divinity" else (2 if stance == "Wrath" else 1)
     num = (
         max(0, base)
+        * stance_mult
         * (2 if pen_nib else 1)
         * (2 if double_damage else 1)
         * (3 if weak else 4)
@@ -638,13 +693,18 @@ def _powers(obj, allowed):
             "EndTurnDeath",
             "Electro",
             "Conserve",
+            "CannotChangeStancePower",
+            "MasterRealityPower",
+            "NoSkills",
+            "WrathNextTurnPower",
+            "Vault",
         }:
             low = -1
         _number(values, key, low)
     return values
 
 
-def _enemy(obj, vulnerable, odd_mushroom=False, paper_crane=False):
+def _enemy(obj, vulnerable, odd_mushroom=False, paper_crane=False, wrath=False):
     kind = _text(obj, "id")
     if kind not in ENEMIES:
         raise Unsupported(f"暂未支持敌人 · {kind}")
@@ -665,16 +725,21 @@ def _enemy(obj, vulnerable, odd_mushroom=False, paper_crane=False):
     weak = powers.get("Weakened", 0)
     weak_num = 12 if (weak and paper_crane) else (15 if weak else 20)
     vuln_num = 5 if (vulnerable and odd_mushroom) else (6 if vulnerable else 4)
-    mult = weak_num * vuln_num
+    stance_num = 2 if wrath else 1
+    mult = stance_num * weak_num * vuln_num
     base = (damage * 80 + mult - 1) // mult
     ambiguous = (
-        intent_damage(base, weak, vulnerable, odd_mushroom, paper_crane) != damage
-        or intent_damage(base + 1, weak, vulnerable, odd_mushroom, paper_crane)
+        intent_damage(base, weak, vulnerable, odd_mushroom, paper_crane, wrath)
+        != damage
+        or intent_damage(base + 1, weak, vulnerable, odd_mushroom, paper_crane, wrath)
         == damage
     )
     if "attack_base" in obj:
         base = _number(obj, "attack_base")
-        if intent_damage(base, weak, vulnerable, odd_mushroom, paper_crane) != damage:
+        if (
+            intent_damage(base, weak, vulnerable, odd_mushroom, paper_crane, wrath)
+            != damage
+        ):
             raise Unsupported("攻击基础值与面板不符")
         ambiguous = False
     hp = _number(obj, "hp", 1)
@@ -722,6 +787,8 @@ def _enemy(obj, vulnerable, odd_mushroom=False, paper_crane=False):
         powers.get("Choked", 0),
         powers.get("CorpseExplosionPower", 0),
         powers.get("Lockon", 0),
+        powers.get("BlockReturnPower", 0),
+        powers.get("PathToVictoryPower", 0),
     )
 
 
@@ -809,7 +876,8 @@ def _parse(obj):
             extra_block = _number(item, "base_block", 0) - default_b
         else:
             extra_block = 0
-        card = Card(slot, cid, cost, level, rampage, extra_block)
+        magic = _number(item, "base_magic", -99, 999) if "base_magic" in item else 0
+        card = Card(slot, cid, cost, level, rampage, extra_block, magic)
         for stat in ("damage", "block"):
             field = "base_" + stat
             if (
@@ -844,11 +912,15 @@ def _parse(obj):
             if type(usable) is not bool or type(target_required) is not bool:
                 raise Unsupported("药水标志异常")
             potions.append(Potion(slot, pid, name, potency, usable, target_required))
+    stance = _text(obj, "stance") if "stance" in obj else "Neutral"
+    if stance not in STANCES:
+        raise Unsupported(f"暂未支持姿态 · {stance}")
+    wrath = stance == "Wrath"
     vulnerable = bool(powers.get("Vulnerable"))
     odd_mushroom = any(r == "Odd Mushroom" for r, _ in relics)
     paper_crane = any(r == "Paper Crane" for r, _ in relics)
     enemies = tuple(
-        _enemy(e, vulnerable, odd_mushroom, paper_crane)
+        _enemy(e, vulnerable, odd_mushroom, paper_crane, wrath)
         for e in _items(obj, "enemies", 5)
     )
     if not enemies:
@@ -900,6 +972,14 @@ def _parse(obj):
         else 0
     )
     echo_used = (cards_played or 0) if "Echo Form" in buffs else 0
+    mantra_gained = (
+        _number(obj, "mantra_gained", 0, 999) if "mantra_gained" in obj else 0
+    )
+    last_card_type = (
+        _text(obj, "last_card_type")
+        if "last_card_type" in obj and obj["last_card_type"]
+        else ""
+    )
     return State(
         hp,
         _number(player, "energy", 0, 99),
@@ -939,6 +1019,9 @@ def _parse(obj):
         frost_channeled=frost_channeled,
         lightning_channeled=lightning_channeled,
         echo_used=echo_used,
+        stance=stance,
+        mantra_gained=mantra_gained,
+        last_card_type=last_card_type,
     )
 
 

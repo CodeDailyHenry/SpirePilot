@@ -87,7 +87,10 @@ def cost(state, card):
             return 0
         if card.rule.get("curse") and state.has_relic("Blue Candle"):
             return 0
-    if card.kind == "skill" and "Corruption" in dict(state.buffs):
+    buffs = dict(state.buffs)
+    if card.kind == "skill" and "Corruption" in buffs:
+        return 0
+    if card.kind == "attack" and buffs.get("FreeAttackPower", 0) > 0:
         return 0
     return card.cost
 
@@ -99,7 +102,13 @@ def legal(
     allow_potions: bool = True,
 ) -> Iterator[Action]:
     targets = [i for i, e in enumerate(state.enemies, 1) if e.hp]
-    if not targets or state.pending or state.hp <= 0 or state.time_warp_ended:
+    if (
+        not targets
+        or state.pending
+        or state.hp <= 0
+        or state.time_warp_ended
+        or state.turn_ended
+    ):
         return
     normality_locked = (
         any(c.id == "Normality" for c in state.hand) and (state.cards_played or 0) >= 3
@@ -109,8 +118,10 @@ def legal(
     )
     buffs = dict(state.buffs)
     entangled = "Entangled" in buffs
+    no_skills = "NoSkills" in buffs
     med_kit = state.has_relic("Medical Kit")
     blue_candle = state.has_relic("Blue Candle")
+    attack_count = sum(1 for c in state.hand if c.kind == "attack")
     if not normality_locked and not choker_locked:
         for card in state.hand:
             playable_unplayable = card.rule.get("unplayable") and (
@@ -123,11 +134,15 @@ def legal(
                 continue
             if entangled and card.kind == "attack":
                 continue
+            if no_skills and card.kind == "skill":
+                continue
             if card.id == "Clash" and (
                 forbid_clash or any(c.kind != "attack" for c in state.hand)
             ):
                 continue
             if card.id == "Grand Finale" and state.draw_count != 0:
+                continue
+            if card.id == "SignatureMove" and attack_count != 1:
                 continue
             if card.rule.get("target") == "one":
                 for target in targets:
@@ -243,6 +258,10 @@ def _long_term_setup(state: State, turn: Resolution, incoming: int, damage: int)
             setup += min(future_poison, e.hp) * 6
         if e.corpse_explosion > 0 and len(turn.living()) > 1:
             setup += 55
+        if e.block_return > 0:
+            setup += e.block_return * (48 if long_fight else 28)
+        if e.mark > 0:
+            setup += min(e.mark, e.hp) * 6
         if e.split and e.max_hp > 0 and e.hp * 2 <= e.max_hp:
             setup += (e.max_hp // 2 - e.hp) * 6
         init_v, init_w = state.initial_debuffs[i]
@@ -357,6 +376,48 @@ def _long_term_setup(state: State, turn: Resolution, incoming: int, damage: int)
             setup += min(len(turn.hand), 5) * 14
         elif key == "Bias":
             setup -= delta * (45 if long_fight else 18)
+        # Watcher long-term powers & stance setup
+        elif key == "Adaptation":
+            setup += delta * (110 if long_fight else 75)
+        elif key == "Controlled":
+            setup += delta * (36 if long_fight else 24)
+        elif key == "Nirvana":
+            setup += delta * (24 if long_fight else 15)
+        elif key == "LikeWaterPower":
+            setup += delta * (20 if long_fight else 14)
+        elif key == "DevaForm":
+            setup += delta * (120 if long_fight else 55)
+        elif key == "DevotionPower":
+            setup += delta * (52 if long_fight else 30)
+        elif key == "EstablishmentPower":
+            setup += delta * (68 if long_fight else 38)
+        elif key == "BattleHymn":
+            setup += delta * (65 if long_fight else 38)
+        elif key == "Study":
+            setup += delta * (50 if long_fight else 28)
+        elif key == "WireheadingPower":
+            setup += delta * (24 if long_fight else 16)
+        elif key == "OmegaPower":
+            setup += delta * 6
+        elif key == "MasterRealityPower":
+            setup += delta * (65 if long_fight else 38)
+        elif key == "WrathNextTurnPower":
+            setup += delta * 68
+        elif key == "Collect":
+            setup += delta * 34
+        elif key == "Mantra":
+            setup += delta * 14
+        elif key == "Vigor":
+            setup += delta * 6
+        elif key == "FreeAttackPower":
+            setup += delta * 26
+        elif key == "EnergyDownPower":
+            setup -= delta * (65 if long_fight else 40)
+
+    if turn.stance == "Calm":
+        setup += 28
+    if turn.vaulted:
+        setup += 240
 
     # Retained block into next turn.
     spare_block = max(0, turn.block - incoming)
@@ -375,7 +436,13 @@ def finish(state: State) -> Outcome:
     incoming = turn.end_turn()
     surviving = [e for e in turn.enemies if e.hp]
     damage = max(0, incoming - turn.block)
-    lethal = damage >= turn.hp
+    blasphemy_lethal = (
+        "EndTurnDeath" in turn.buffs
+        and bool(surviving)
+        and not turn.buffs.get("IntangiblePlayer")
+        and not turn.buffs.get("Buffer")
+    )
+    lethal = damage >= turn.hp or blasphemy_lethal
     delta = state.initial_hp - turn.hp + damage
     won = not surviving and not lethal and not turn.pending
     setup = 0 if won else _long_term_setup(state, turn, incoming, damage)
@@ -598,6 +665,7 @@ def search(
                     c.upgrades,
                     c.rampage,
                     c.extra_block,
+                    c.magic,
                     action.target,
                     action.choice,
                 )
@@ -668,6 +736,7 @@ def search(
                     card.upgrades,
                     card.rampage,
                     card.extra_block,
+                    card.magic,
                     action.target,
                     action.choice,
                 )

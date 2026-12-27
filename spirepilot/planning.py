@@ -181,6 +181,13 @@ SHOP_RELICS = {
     "Emotion Chip": (86, "上回合掉血则下回合触发全部充能球被动，提升抗压能力。"),
     "Runic Capacitor": (95, "开战额外 +3 充能球栏位，球流与耗尽体系顶配遗物。"),
     "Symbiotic Virus": (88, "开战生成 1 个黑暗球，显著提升精英与首领爆发。"),
+    # Watcher class relics
+    "Damaru": (88, "每回合开始自动获得 1 真言，显著加速进入神格。"),
+    "Yang": (92, "每次打出攻击获得 1 临时敏捷，大幅强化攻防一体回合。"),
+    "GoldenEye": (86, "所有预见数量 +2，大幅提升控牌序与涅槃收益。"),
+    "CloakClasp": (94, "回合末每保留 1 张手牌获 1 格挡，观者保留与过牌体系强力防线。"),
+    "Melange": (84, "每次洗牌预见 3 张，减少鬼抽并联动涅槃。"),
+    "TeardropLocket": (98, "开战自带平静姿态，首回合切愤怒直接多 2 能量，观者顶级遗物。"),
 }
 
 SHOP_POTIONS = {
@@ -219,6 +226,10 @@ SHOP_POTIONS = {
     "FocusPotion": (72, "本场永久 +2 集中，精英与首领战的球流核心药水。"),
     "PotionOfCapacity": (66, "本场增加 2 个充能球栏位，长战显著提升球流上限。"),
     "EssenceOfDarkness": (70, "每个球位生成 1 个黑暗球，配合激发爆发伤害惊人。"),
+    # Watcher class potions
+    "BottledMiracle": (66, "手牌增加 2 张零费保留奇迹，灵活补能量启动爆发。"),
+    "StancePotion": (68, "随时进入平静或愤怒，极佳的急救退怒或斩杀提速药水。"),
+    "Ambrosia": (78, "直接进入神格（+3 能量与 3 倍伤害），全游最强斩杀药水之一。"),
 }
 
 BOSS_RELICS = {
@@ -252,6 +263,9 @@ BOSS_RELICS = {
     "FrozenCore": (84, "替换裂损核心，每回合末有空球位自动生成冰霜球，长战防线稳固。"),
     "Inserter": (90, "每 2 回合获得 1 个充能球栏位，搭配耗尽/集中上限极高。"),
     "Nuclear Battery": (92, "开战生成 1 个等离子球（每回合 +1 能量且可激发爆发），几乎无副作用。"),
+    # Watcher boss relics
+    "HolyWater": (86, "替换纯净之水，开局获得 3 张奇迹，爆发启动极快。"),
+    "VioletLotus": (96, "离开平静额外 +1 能量（共 +3 能量），观者姿态循环天花板遗物。"),
 }
 
 
@@ -293,6 +307,9 @@ def _boss_relic(kind, obj, ratio, plan, relics):
     if rid == "FrozenCore" and "frost" in plan.focus:
         score += 8
         text += "完美契合冰霜体系，持续补足防御。"
+    if rid == "VioletLotus" and "stance" in plan.focus:
+        score += 10
+        text += "完美契合姿态切换体系，极大放大会合循环能量。"
     return score, text
 
 

@@ -72,6 +72,10 @@ POTIONS = {
     "FocusPotion": PotionRule("集中药水", "self", "focus", 540, 310),
     "PotionOfCapacity": PotionRule("扩容药水", "self", "orb_slots", 500, 320),
     "EssenceOfDarkness": PotionRule("暗之精华", "self", "dark_orbs", 540, 310),
+    # Watcher class potions (verified via desktop-1.0.jar)
+    "BottledMiracle": PotionRule("瓶装奇迹", "self", "miracle", 450, 340),
+    "StancePotion": PotionRule("姿态药水", "self", "stance_choose", 480, 360),
+    "Ambrosia": PotionRule("仙馔密酒", "self", "divinity", 580, 320),
 }
 
 
