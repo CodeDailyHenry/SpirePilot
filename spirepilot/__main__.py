@@ -42,7 +42,11 @@ def analyze(raw, strategy=Strategy()):
         print(f"{i}. {title}  ·  {outcome(candidate)}")
     for event in result.best.steps:
         slot = event.action.slot
-        source = f"手牌 {slot}" if slot <= 10 else "新生成的牌"
+        source = (
+            f"药水 {slot}"
+            if event.action.potion
+            else (f"手牌 {slot}" if slot <= 10 else "新生成的牌")
+        )
         print(f"{source}  {event.name}  ·  " + "，".join(event.events))
     print(reason(result))
     print(summary(result))

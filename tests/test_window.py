@@ -317,3 +317,48 @@ def test_unknown_is_qualified_in_recommendation_and_comparison(window):
     wait_for(window, "已知选项中首选")
     assert "未评估" in content(window)
     assert "首选" not in [widget.text() for widget in window.findChildren(QLabel)]
+
+
+def test_combat_potion_recommendation_displays_and_keeps_no_potion_alternative(
+    window, sample
+):
+    sample["player"].update(hp=12, max_hp=80, energy=1, block=0, powers={})
+    sample["enemies"] = [
+        dict(
+            id="Lagavulin",
+            name="乐加维林",
+            hp=20,
+            max_hp=112,
+            block=0,
+            intent="ATTACK",
+            damage=20,
+            hits=1,
+            attack_base=20,
+            powers={},
+        )
+    ]
+    sample["hand"] = [dict(id="Strike_R", cost=1, upgrades=0)]
+    sample["potions"] = [
+        dict(
+            slot=0,
+            id="Fire Potion",
+            name="火焰药水",
+            potency=20,
+            usable=True,
+            target_required=True,
+        ),
+        dict(
+            slot=1,
+            id="FairyPotion",
+            name="瓶中精灵",
+            potency=30,
+            usable=False,
+            target_required=False,
+        ),
+    ]
+    send(window, 1, "ready", sample)
+    wait_for(window, "药水 1 火焰药水 → 1 号 乐加维林")
+    text = content(window)
+    assert "消耗药水" in text
+    assert "不喝药水" in text
+    assert "未参与评估药水" in text and "瓶中精灵" in text

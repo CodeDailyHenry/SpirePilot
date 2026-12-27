@@ -14,6 +14,7 @@ from spirepilot.combat import search
 from spirepilot.ironclad import RULES
 from spirepilot.model import CARDS, ENEMIES, RELICS, parse_state
 from spirepilot.planning import NEOW, SHOP_POTIONS, SHOP_RELICS
+from spirepilot.potions import POTIONS
 from spirepilot.sync import Feed
 
 
@@ -125,6 +126,7 @@ def test_act1_constants_match_installed_game_jar():
 
     potions = extract_ids(names, "com/megacrit/cardcrawl/potions/")
     assert set(SHOP_POTIONS) <= potions
+    assert set(POTIONS) <= potions
 
     statuses = extract_ids(names, "com/megacrit/cardcrawl/cards/status/")
     curses = extract_ids(names, "com/megacrit/cardcrawl/cards/curses/")

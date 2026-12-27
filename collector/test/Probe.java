@@ -47,6 +47,15 @@ public final class Probe {
                 }
             }
         }
+        Class<?> potion = gameClass("potions.AbstractPotion");
+        for (String name : new String[]{"ID", "name", "targetRequired"}) {
+            if (!Modifier.isPublic(potion.getField(name).getModifiers())) {
+                throw new AssertionError(name);
+            }
+        }
+        potion.getMethod("getPotency");
+        potion.getMethod("canUse");
+        gameClass("potions.PotionSlot");
         for (String type : new String[]{"NeowRewardType", "NeowRewardDrawback"}) {
             for (Field field : gameClass("neow.NeowReward$" + type).getDeclaredFields()) {
                 if (field.isEnumConstant()) System.out.println(type + " " + field.getName());

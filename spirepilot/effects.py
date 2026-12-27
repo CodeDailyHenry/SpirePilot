@@ -2,7 +2,8 @@
 
 from dataclasses import replace
 
-from .model import Card, State, attack_damage, intent_damage
+from .model import Card, Potion, State, attack_damage, intent_damage
+from .potions import POTIONS, retention_cost
 
 
 def choices(card, hand):
@@ -124,6 +125,8 @@ class Resolution:
         self.cards_played = state.cards_played
         self.red_skull_active = state.red_skull_active
         self.clay_triggers = state.clay_triggers
+        self.potions = list(state.potions)
+        self.potion_cost = state.potion_cost
         self.setup = state.setup
         self.max_hp_gain = state.max_hp_gain
         self.pending = list(state.pending)
@@ -177,6 +180,8 @@ class Resolution:
             cards_played=self.cards_played,
             red_skull_active=self.red_skull_active,
             clay_triggers=self.clay_triggers,
+            potions=tuple(self.potions),
+            potion_cost=self.potion_cost,
             pending=tuple(self.pending),
             opaque=self.opaque,
             info_draws=self.info_draws,
@@ -200,14 +205,32 @@ class Resolution:
     def gain_strength(self, amount, *, temporary=False):
         old = self.strength
         self.strength = min(999, max(-999, old + amount))
-        if temporary:
-            self.flex += self.strength - old
+        if temporary and self.strength > old:
+            if self.buffs.get("Artifact", 0) > 0:
+                self._consume_player_artifact("回合末失去力量")
+            else:
+                self.flex += self.strength - old
         self.trace.append(f"力量 {old} → {self.strength}")
 
-    def gain_dexterity(self, amount):
+    def gain_dexterity(self, amount, *, temporary=False):
         old = self.dexterity
         self.dexterity = min(999, max(-999, old + amount))
+        if temporary and self.dexterity > old:
+            if self.buffs.get("Artifact", 0) > 0:
+                self._consume_player_artifact("回合末失去敏捷")
+            else:
+                self.buffs["DexLoss"] = self.buffs.get("DexLoss", 0) + (
+                    self.dexterity - old
+                )
         self.trace.append(f"敏捷 {old} → {self.dexterity}")
+
+    def _consume_player_artifact(self, label):
+        left = self.buffs.get("Artifact", 0) - 1
+        if left > 0:
+            self.buffs["Artifact"] = left
+        else:
+            self.buffs.pop("Artifact", None)
+        self.trace.append(f"人工制品抵消{label}")
 
     def gain_energy(self, amount):
         self.energy = min(99, self.energy + amount)
@@ -269,12 +292,7 @@ class Resolution:
 
     def apply_player_vulnerable(self, amount):
         if self.buffs.get("Artifact", 0) > 0:
-            left = self.buffs["Artifact"] - 1
-            if left:
-                self.buffs["Artifact"] = left
-            else:
-                self.buffs.pop("Artifact", None)
-            self.trace.append("人工制品抵消自身易伤")
+            self._consume_player_artifact("自身易伤")
             return
         already = self.vulnerable
         self.vulnerable = True
@@ -817,14 +835,115 @@ class Resolution:
             self.info_bonus = 0
         return self.freeze()
 
+    def use_potion(self, potion: Potion, target):
+        rule = POTIONS[potion.id]
+        self.potions.remove(potion)
+        self.potion_cost += retention_cost(potion.id, self.state.enemies)
+        potency = max(0, potion.potency)
+        kind = rule.kind
+        targets = [target] if target is not None else self.living()
+        if kind == "damage":
+            for i in targets:
+                e = self.enemies[i]
+                lost = self.deal(i, potency, normal=False)
+                self.trace.append(f"{potency} 伤害")
+                if not self.enemies[i].hp:
+                    self.trace.append(f"{e.name} 已击杀")
+                elif lost:
+                    self._trigger_mode_shift(i)
+        elif kind == "block":
+            self.gain_block(potency)
+        elif kind == "plated":
+            self.buffs["Plated Armor"] = self.buffs.get("Plated Armor", 0) + potency
+            self.trace.append(f"多层护甲 +{potency}")
+        elif kind == "metallicize":
+            self.buffs["Metallicize"] = self.buffs.get("Metallicize", 0) + potency
+            self.trace.append(f"金属化 +{potency}")
+        elif kind == "thorns":
+            self.buffs["Thorns"] = self.buffs.get("Thorns", 0) + potency
+            self.trace.append(f"荆棘 +{potency}")
+        elif kind == "strength":
+            self.gain_strength(potency)
+        elif kind == "dexterity":
+            self.gain_dexterity(potency)
+        elif kind == "temp_strength":
+            self.gain_strength(potency, temporary=True)
+        elif kind == "temp_dexterity":
+            self.gain_dexterity(potency, temporary=True)
+        elif kind == "weak":
+            for i in targets:
+                self.debuff(i, "weak", potency)
+        elif kind == "vulnerable":
+            for i in targets:
+                self.debuff(i, "vulnerable", potency)
+        elif kind == "artifact":
+            self.buffs["Artifact"] = self.buffs.get("Artifact", 0) + potency
+            self.trace.append(f"人工制品 +{potency}")
+        elif kind == "energy":
+            self.gain_energy(potency)
+        elif kind == "blood":
+            amount = self.maximum * potency // 100
+            healed = self.heal_hp(amount)
+            if not healed:
+                self.trace.append("回复 0 生命")
+        elif kind == "regen":
+            self.buffs["Regeneration"] = self.buffs.get("Regeneration", 0) + potency
+            self.trace.append(f"再生 +{potency}")
+        elif kind == "fruit":
+            self.maximum += potency
+            self.hp += potency
+            self.max_hp_gain += potency
+            self.trace.append(f"生命上限 +{potency}")
+            self._sync_red_skull()
+        elif kind == "draw":
+            self.draw(potency)
+        elif kind.startswith("discover_"):
+            label = {
+                "discover_attack": "三选一零费攻击牌",
+                "discover_skill": "三选一零费技能牌",
+                "discover_power": "三选一零费能力牌",
+                "discover_colorless": "三选一零费无色牌",
+            }[kind]
+            if not self.suppress_info:
+                self.wait(label)
+                bonus = 110 if kind == "discover_power" else 90
+                self.info_bonus += bonus + 6 * min(self.energy, 4)
+        elif kind == "gamble":
+            if self.hand and not self.suppress_info:
+                self.wait("丢弃手牌并重新抽牌")
+                self.info_bonus += 60 + 12 * min(self.energy, 4)
+        elif kind == "snecko":
+            self.draw(potency)
+            if not self.suppress_info:
+                self.wait("异蛇之油随机手牌费用")
+        elif kind == "upgrade_hand":
+            names = []
+            for i, c in enumerate(self.hand):
+                if c.kind in {"other", "status"} or (c.level and c.id != "Searing Blow"):
+                    continue
+                cost = max(0, c.cost - 1) if c.rule.get("cheaper") else c.cost
+                self.hand[i] = replace(c, cost=cost, upgrades=c.upgrades + 1)
+                self.setup += _upgrade_value(c)
+                names.append(c.name)
+            self.trace.append("升级" + "、".join(names) if names else "没有可升级手牌")
+        self.resolve_block_triggers()
+        if not self.living() and self.hp > 0:
+            self.pending.clear()
+            self.opaque = False
+            self.info_draws = 0
+            self.info_bonus = 0
+        return self.freeze()
+
     def end_turn(self):
         if self.hp <= 0 or not self.living():
             return 0
-        # Orichalcum fires before Metallicize if current block is 0.
+        # Orichalcum fires before Metallicize and Plated Armor if current block is 0.
         if self.block == 0 and self.has_relic("Orichalcum"):
             self.gain_block(6)
         if "Metallicize" in self.buffs:
             self.gain_block(self.buffs["Metallicize"])
+        if "Plated Armor" in self.buffs:
+            self.gain_block(self.buffs["Plated Armor"])
         if "Regeneration" in self.buffs:
             self.heal_hp(self.buffs["Regeneration"])
         if "Combust" in self.buffs and self.living():

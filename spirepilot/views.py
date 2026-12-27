@@ -334,6 +334,7 @@ def stats(layout, raw):
         "Entangled": "缠绕",
         "Next Turn Block": "下回合格挡",
         "Regeneration": "再生",
+        "Plated Armor": "多层护甲",
     }
     effects = [
         f"{name} {p['powers'][key]}"
@@ -342,6 +343,15 @@ def stats(layout, raw):
     ]
     if effects:
         layout.addWidget(label("   ·   ".join(effects), "amber", True))
+    potions = [
+        item for item in raw.get("potions", []) if item.get("id") != "Potion Slot"
+    ]
+    if potions:
+        items = [
+            f"{item['slot'] + 1} {item.get('name') or item['id']}"
+            for item in potions
+        ]
+        layout.addWidget(label("药水   " + "  ·  ".join(items), "blue", True))
 
 
 def recommendation(layout, result):
@@ -379,9 +389,12 @@ def recommendation(layout, result):
         1,
     )
     if first:
-        action.addWidget(
-            label(f"手牌 {first.action.slot}   ·   {first.cost} 费", "muted")
+        badge = (
+            "消耗药水"
+            if first.action.potion
+            else f"手牌 {first.action.slot}   ·   {first.cost} 费"
         )
+        action.addWidget(label(badge, "amber" if first.action.potion else "muted"))
     for i, step in enumerate(best.steps, 1):
         detail = row(panel)
         index = label(i, "step")
@@ -435,7 +448,7 @@ def board(layout, raw, result):
     steps = result.best.steps if result else ()
     for i, card in enumerate(hand):
         tile = QFrame()
-        chosen = steps and steps[0].action.slot == i + 1
+        chosen = bool(steps) and not steps[0].action.potion and steps[0].action.slot == i + 1
         tile.setObjectName("chosen" if chosen else "card")
         grid.addWidget(tile, i // 5, i % 5)
         inner = QVBoxLayout(tile)
@@ -461,11 +474,17 @@ def alternatives(layout, result):
         return
     layout.addWidget(label("备选方案", "section"))
     choices = box(layout, "panel", 10, 9)
+    best_uses_potion = result.best.outcome.potion_cost > 0
     for i, candidate in enumerate(result.candidates[1:]):
         if i:
             divider(choices)
         item = row(choices)
-        item.addWidget(label(line(candidate), "", True), 1)
+        prefix = (
+            "不喝药水 · "
+            if best_uses_potion and not candidate.outcome.potion_cost
+            else ""
+        )
+        item.addWidget(label(prefix + line(candidate), "", True), 1)
         item.addWidget(
             label(
                 outcome(candidate),

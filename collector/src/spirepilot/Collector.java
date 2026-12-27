@@ -13,6 +13,8 @@ import com.megacrit.cardcrawl.core.CardCrawlGame;
 import com.megacrit.cardcrawl.core.Settings;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.monsters.AbstractMonster;
+import com.megacrit.cardcrawl.potions.AbstractPotion;
+import com.megacrit.cardcrawl.potions.PotionSlot;
 import com.megacrit.cardcrawl.powers.AbstractPower;
 import com.megacrit.cardcrawl.powers.CombustPower;
 import com.megacrit.cardcrawl.relics.AbstractRelic;
@@ -171,6 +173,21 @@ public final class Collector implements PostUpdateSubscriber {
         obj.addProperty("exhume_count", retrievable);
         obj.addProperty("strike_count", com.megacrit.cardcrawl.cards.red.PerfectedStrike.countCards());
         obj.addProperty("cards_played", AbstractDungeon.actionManager.cardsPlayedThisTurn.size());
+
+        JsonArray potions = new JsonArray();
+        for (int i = 0; i < player.potions.size(); i++) {
+            AbstractPotion potion = player.potions.get(i);
+            if (potion == null || potion instanceof PotionSlot) continue;
+            JsonObject item = new JsonObject();
+            item.addProperty("slot", i);
+            item.addProperty("id", potion.ID);
+            item.addProperty("name", potion.name);
+            item.addProperty("potency", potion.getPotency());
+            item.addProperty("usable", potion.canUse());
+            item.addProperty("target_required", potion.targetRequired);
+            potions.add(item);
+        }
+        obj.add("potions", potions);
 
         JsonArray hand = new JsonArray();
         for (AbstractCard card : player.hand.group) {

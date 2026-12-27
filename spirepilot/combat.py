@@ -6,6 +6,7 @@ from typing import Callable, Iterator
 
 from .effects import Resolution, choices
 from .model import State
+from .potions import ELITES_AND_BOSSES, POTIONS
 
 
 @dataclass(frozen=True, slots=True)
@@ -13,6 +14,7 @@ class Action:
     slot: int
     target: int | None = None
     choice: int | None = None
+    potion: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +54,7 @@ class Outcome:
     healed: int
     max_hp_gain: int = 0
     opaque: bool = False
+    potion_cost: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +72,7 @@ class Result:
     elapsed_ms: float
     conditional: tuple[str, ...] = ()
     truncated: bool = False
+    ignored_potions: tuple[str, ...] = ()
 
     @property
     def best(self):
@@ -83,38 +87,71 @@ def cost(state, card):
     return card.cost
 
 
-def legal(state: State, *, forbid_clash: bool = False) -> Iterator[Action]:
+def legal(
+    state: State,
+    *,
+    forbid_clash: bool = False,
+    allow_potions: bool = True,
+) -> Iterator[Action]:
     targets = [i for i, e in enumerate(state.enemies, 1) if e.hp]
     if not targets or state.pending or state.hp <= 0:
         return
-    if any(c.id == "Normality" for c in state.hand) and (state.cards_played or 0) >= 3:
-        return
+    normality_locked = (
+        any(c.id == "Normality" for c in state.hand) and (state.cards_played or 0) >= 3
+    )
     buffs = dict(state.buffs)
     entangled = "Entangled" in buffs
-    for card in state.hand:
-        if card.rule.get("unplayable") or cost(state, card) > state.energy:
-            continue
-        if entangled and card.kind == "attack":
-            continue
-        if card.id == "Clash" and (
-            forbid_clash or any(c.kind != "attack" for c in state.hand)
-        ):
-            continue
-        if card.rule.get("target") == "one":
-            for target in targets:
-                yield Action(card.slot, target)
-        else:
-            slots = choices(card, state.hand)
-            if len(slots) > 1:
-                for slot in slots:
-                    yield Action(card.slot, choice=slot)
+    if not normality_locked:
+        for card in state.hand:
+            if card.rule.get("unplayable") or cost(state, card) > state.energy:
+                continue
+            if entangled and card.kind == "attack":
+                continue
+            if card.id == "Clash" and (
+                forbid_clash or any(c.kind != "attack" for c in state.hand)
+            ):
+                continue
+            if card.rule.get("target") == "one":
+                for target in targets:
+                    yield Action(card.slot, target)
             else:
-                yield Action(card.slot)
+                slots = choices(card, state.hand)
+                if len(slots) > 1:
+                    for slot in slots:
+                        yield Action(card.slot, choice=slot)
+                else:
+                    yield Action(card.slot)
+    if allow_potions:
+        for potion in state.potions:
+            if not potion.usable or potion.id not in POTIONS:
+                continue
+            rule = POTIONS[potion.id]
+            slot = potion.slot + 1
+            if rule.target == "one":
+                for target in targets:
+                    yield Action(slot, target, potion=True)
+            else:
+                yield Action(slot, potion=True)
 
 
 def apply(state: State, action: Action) -> Step:
     if action not in legal(state):
         raise ValueError("无效手牌、目标或费用")
+    if action.potion:
+        potion = next(p for p in state.potions if p.slot + 1 == action.slot)
+        rule = POTIONS[potion.id]
+        index = action.target - 1 if action.target else None
+        target = ""
+        if index is not None:
+            target = f"{action.target} 号 {state.enemies[index].name}"
+        elif rule.target == "all":
+            target = "全体敌人"
+        turn = Resolution(state)
+        after = turn.use_potion(potion, index)
+        display = f"药水 {action.slot} {potion.name or rule.name}"
+        return Step(
+            after, Played(action, display, target, 0, 0, tuple(turn.trace))
+        )
     card = next(c for c in state.hand if c.slot == action.slot)
     paid = cost(state, card)
     index = action.target - 1 if action.target else None
@@ -147,12 +184,16 @@ def _apply_floor(state: State, action: Action) -> State:
 
 def _long_term_setup(state: State, turn: Resolution, incoming: int, damage: int) -> int:
     setup = turn.setup
+    elite_hp = sum(e.hp for e in turn.enemies if e.hp and e.id in ELITES_AND_BOSSES)
+    long_fight = elite_hp >= 50
+
     # Permanent strength and dexterity gained (excluding temporary Flex/DexLoss).
+    init_buffs = dict(state.initial_buffs)
     perm_str = (turn.strength - turn.flex) - state.initial_perm_strength
-    setup += perm_str * 35
-    dex_loss = turn.buffs.get("DexLoss", 0) - dict(state.initial_buffs).get("DexLoss", 0)
+    setup += perm_str * (170 if long_fight and perm_str > 0 else 35)
+    dex_loss = turn.buffs.get("DexLoss", 0) - init_buffs.get("DexLoss", 0)
     perm_dex = (turn.dexterity - dex_loss) - state.initial_dexterity
-    setup += perm_dex * 30
+    setup += perm_dex * (165 if long_fight and perm_dex > 0 else 30)
 
     # Surviving enemies: permanent disarm, stripped artifact, split HP reduction, carry debuffs.
     for i, e in enumerate(turn.enemies):
@@ -160,7 +201,6 @@ def _long_term_setup(state: State, turn: Resolution, incoming: int, damage: int)
             continue
         setup += e.disarmed * 30 + e.stripped * 22
         if e.split and e.max_hp > 0 and e.hp * 2 <= e.max_hp:
-            # Lowering a splitting slime's HP shrinks both spawned slimes.
             setup += (e.max_hp // 2 - e.hp) * 6
         init_v, init_w = state.initial_debuffs[i]
         carry_v = max(0, min(e.vulnerable - 1, 3) - max(0, min(init_v - 1, 3)))
@@ -176,8 +216,7 @@ def _long_term_setup(state: State, turn: Resolution, incoming: int, damage: int)
     if turn.clay_triggers > state.clay_triggers:
         setup += min(turn.clay_triggers - state.clay_triggers, 2) * 18
 
-    # Newly activated powers this turn.
-    init_buffs = dict(state.initial_buffs)
+    # Newly activated powers / combat buffs this turn.
     end_hp = max(0, turn.hp - damage)
     low_hp = end_hp <= 12 or end_hp / turn.maximum < 0.25
     for key, amount in turn.buffs.items():
@@ -195,7 +234,17 @@ def _long_term_setup(state: State, turn: Resolution, incoming: int, damage: int)
         elif key == "Feel No Pain":
             setup += delta * 35
         elif key == "Metallicize":
-            setup += delta * 32
+            setup += delta * (72 if long_fight else 32)
+        elif key == "Plated Armor":
+            setup += delta * (85 if long_fight else 28)
+        elif key == "Thorns":
+            setup += delta * (115 if long_fight else 28)
+        elif key == "Artifact":
+            setup += delta * 45
+        elif key == "Regeneration":
+            future_heal = delta * (delta - 1) // 2
+            missing = max(0, turn.maximum - end_hp)
+            setup += min(future_heal, missing) * (36 if long_fight else 22)
         elif key == "Combust":
             setup += delta * 14
         elif key == "Berserk":
@@ -248,6 +297,7 @@ def finish(state: State) -> Outcome:
         max(0, -delta),
         turn.max_hp_gain,
         turn.opaque,
+        turn.potion_cost,
     )
 
 
@@ -281,11 +331,13 @@ def tactical_score(state: State, o: Outcome, explore: int = 0) -> int:
     return (
         dealt * 10
         + o.kills * 80
+        + (120 if o.won else 0)
         + o.max_hp_gain * 120
         + heal_value
         - loss_penalty
         + (0 if o.won else o.setup)
         + explore
+        - o.potion_cost
     )
 
 
@@ -315,7 +367,8 @@ def _rank_key(
     use_floor = floor_o is not None
     eval_o = floor_o if use_floor else o
     explore = _explore_score(state, floor_o) if use_floor else 0
-    if o.won:
+    # Free deterministic win (no potions spent) always ranks highest.
+    if o.won and o.potion_cost == 0:
         return (2, 0, o.max_hp_gain, -o.loss, o.healed, o.energy, -len(steps))
     if not eval_o.lethal:
         score = tactical_score(state, eval_o, explore)
@@ -324,6 +377,7 @@ def _rank_key(
         return (
             1,
             score,
+            -eval_o.potion_cost,
             -eval_o.loss,
             eval_o.kills,
             -eval_o.remaining,
@@ -343,6 +397,7 @@ def _rank_key(
         0,
         lifeline,
         score,
+        -eval_o.potion_cost,
         -eval_o.loss,
         eval_o.kills,
         -eval_o.remaining,
@@ -366,14 +421,20 @@ def search(
     deadline = start + budget_ms / 1000
     baseline = finish(state)
     base_candidate = Candidate((), baseline)
+    base_rank = _rank_key(state, (), baseline)
     choices: dict[Action | None, tuple[tuple, Candidate]] = {
-        None: (_rank_key(state, (), baseline), base_candidate)
+        None: (base_rank, base_candidate)
     }
+    best_no_potion: tuple[tuple, Candidate] = (base_rank, base_candidate)
     seen = set()
     floor_cache: dict[tuple, Outcome] = {}
     nodes = 0
     complete = True
+    free_win_found = baseline.won
     conditional = dict.fromkeys(baseline.pending)
+    ignored = tuple(
+        dict.fromkeys(p.name for p in state.potions if p.id not in POTIONS)
+    )
 
     def floor_eval(pending_state: State) -> Outcome:
         forbid_clash = (
@@ -429,7 +490,7 @@ def search(
                     best_o = out
             equivalent = set()
             cards = {c.slot: c for c in cur.hand}
-            for action in legal(cur, forbid_clash=forbid_clash):
+            for action in legal(cur, forbid_clash=forbid_clash, allow_potions=False):
                 c = cards[action.slot]
                 sig = (
                     c.id,
@@ -454,7 +515,7 @@ def search(
         return best_o
 
     def visit(current, path):
-        nonlocal nodes, complete
+        nonlocal nodes, complete, best_no_potion, free_win_found
         if nodes >= max_nodes or perf_counter() >= deadline or cancelled():
             complete = False
             return
@@ -474,6 +535,8 @@ def search(
         # A fatal end-of-turn HP cost can still be avoided by killing or
         # healing now. Keep searching, but don't propose stopping here.
         if not out.self_lethal:
+            if out.won and out.potion_cost == 0:
+                free_win_found = True
             floor_o = (
                 floor_eval(current)
                 if (
@@ -486,18 +549,26 @@ def search(
             rank = _rank_key(current, path, out, floor_o)
             if first not in choices or rank > choices[first][0]:
                 choices[first] = (rank, candidate)
+            if out.potion_cost == 0 and rank > best_no_potion[0]:
+                best_no_potion = (rank, candidate)
         equivalent = set()
         cards = {card.slot: card for card in current.hand}
-        for action in legal(current):
-            card = cards[action.slot]
-            signature = (
-                card.id,
-                card.cost,
-                card.upgrades,
-                card.rampage,
-                action.target,
-                action.choice,
-            )
+        potions = {p.slot + 1: p for p in current.potions}
+        for action in legal(current, allow_potions=not free_win_found):
+            if action.potion:
+                p = potions[action.slot]
+                signature = ("potion", p.id, p.potency, action.target)
+            else:
+                card = cards[action.slot]
+                signature = (
+                    "card",
+                    card.id,
+                    card.cost,
+                    card.upgrades,
+                    card.rampage,
+                    action.target,
+                    action.choice,
+                )
             if signature in equivalent:
                 continue
             equivalent.add(signature)
@@ -512,13 +583,21 @@ def search(
     visit(state, ())
     ordered = [
         c for _, c in sorted(choices.values(), key=lambda item: item[0], reverse=True)
-    ]
+    ][:3]
+    # Always preserve the best no-potion line as a visible comparison if top uses a potion.
+    if ordered and ordered[0].outcome.potion_cost > 0:
+        if not any(c.outcome.potion_cost == 0 for c in ordered):
+            if len(ordered) < 3:
+                ordered.append(best_no_potion[1])
+            else:
+                ordered[-1] = best_no_potion[1]
     return Result(
-        tuple(ordered[:3]),
+        tuple(ordered),
         baseline,
         nodes,
         complete and not conditional,
         round((perf_counter() - start) * 1000, 2),
         tuple(conditional),
         not complete,
+        ignored,
     )

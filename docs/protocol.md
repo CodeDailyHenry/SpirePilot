@@ -16,7 +16,7 @@ Java 在 BaseMod 的 PostUpdate 回调中读取可见战斗对象和选择界面
 - `state.run` 标记本次加载的玩家实例。角色、章节、楼层、进阶和遗物随每次快照发送。`state.scene` 缺失或值为 `combat` 时按战斗处理，另有回合数。`player` 包含生命、最大生命、格挡、能量和状态层数。`relics` 包含 ID 和计数。
 - `hand` 的数组顺序确定手牌位置。每项包括 ID、升级次数和当前费用。实机附带实例 UUID、显示名称、基础伤害和基础格挡。`enemies` 按存活敌人顺序列出 ID、名称、生命、格挡、状态、意图、单段伤害和次数。非攻击意图的伤害和次数都是 0。
 
-### 采集器 v0.2.2 的可选战斗字段
+### 采集器 v0.2.2 ～ v0.2.3 的可选战斗字段
 
 沿用协议 v1，旧局面缺少以下字段仍可解析。新增牌堆数据只包含数量，不传递抽牌顺序、顶牌或随机结果。
 
@@ -26,6 +26,7 @@ Java 在 BaseMod 的 PostUpdate 回调中读取可见战斗对象和选择界面
 | `state.exhume_count` | 消耗堆内排除发掘后可取回的牌数 |
 | `state.strike_count` | 完美打击按游戏标签统计手牌、抽牌堆和弃牌堆中的打击牌。缺失时该牌提示更新采集器 |
 | `state.cards_played` | 本回合已打出的牌数（`GameActionManager.cardsPlayedThisTurn.size()`），供凡庸（`Normality`）校验 3 张上限。缺失且手牌含凡庸时暂停提示更新采集器 |
+| `state.potions` | 战斗药水栏（v0.2.3 新增，仅含非空药水槽位）。每项包含 `slot`（0 基槽位）、`id`、`name`、`potency`（由游戏 `getPotency()` 直接给出，含神圣树皮翻倍）、`usable` 与 `target_required`。缺失时按空列表处理 |
 | `player.combust_cost` | 自燃说明中的总生命代价。旧版可按每次自燃造成 5 或 7 伤害反推，无法唯一确定时暂停 |
 | `enemies[].attack_base` | 当前可见攻击意图的每段基础值加力量，未计入虚弱和玩家易伤。仅在攻击意图下发送，先与面板值交叉校验，用于缴械等改变伤害的效果 |
 
@@ -47,9 +48,9 @@ Java 在 BaseMod 的 PostUpdate 回调中读取可见战斗对象和选择界面
 
 ## 推荐与存储
 
-[combat.py](../spirepilot/combat.py) 定义动作和推荐结构。`Action.slot` 和 `target` 从 1 开始，指向当前快照里的手牌和敌人。无单体目标时 `target` 为空。`choice` 指可选的手牌目标，只有一个合法目标时自动确定。推演中新生成的手牌用大于 10 的内部编号区分，界面按名称显示。候选的 `steps` 记录打出的牌、目标名称、费用、面板伤害、触发事件。空序列表示直接结束。所有敌人死亡则立即停止，否则在序列末尾评估回合末效果与敌人行动。
+[combat.py](../spirepilot/combat.py) 定义动作和推荐结构。`Action.slot` 和 `target` 从 1 开始，指向当前快照里的手牌和敌人；当 `Action.potion` 为真时，`slot` 指向 1 基药水槽位（`potion.slot + 1`）。无单体目标时 `target` 为空。`choice` 指可选的手牌目标，只有一个合法目标时自动确定。推演中新生成的手牌用大于 10 的内部编号区分，界面按名称显示。候选的 `steps` 记录打出的牌或药水、目标名称、费用、面板伤害、触发事件。空序列表示直接结束。所有敌人死亡则立即停止，否则在序列末尾评估回合末效果与敌人行动。
 
-桌面 v0.3.1 在 `outcome.pending` 记录当前分支等待的效果。该分支只比较已知收益，不再向下搜索，推演的回合结束数值不作为确定预测展示。`ended` 区分回合末击杀，`loss`、`healed` 表示预计净掉血或净回血。`self_lethal` 标明自身生命代价致死。`conditional` 汇总需要重新采集的分支，`truncated` 标明搜索受限，两者任一成立时 `complete` 为假。
+桌面 v0.5.0 在 `outcome.pending` 记录当前分支等待的效果，用 `outcome.opaque` 区分不透明效果与信息探索分支；`outcome.max_hp_gain` 记录狂宴/果汁最大生命增益；`outcome.potion_cost` 记录方案消耗的药水保留成本，`result.ignored_potions` 记录未参与评估的被动或未知药水名。`ended` 区分回合末击杀，`loss`、`healed` 表示预计净掉血或净回血。`self_lethal` 标明自身生命代价致死。`conditional` 汇总需要重新采集的分支，`truncated` 标明搜索受限，两者任一成立时 `complete` 为假。
 
 SQLite 的 `frames` 表按 `session + version` 去重。每行保存发送时间、局面 JSON、引擎版本和可空推荐 JSON。战斗推荐包括 `candidates`、直接结束回合的 `baseline`、访问节点数 `nodes`、完成标志 `complete` 和搜索耗时 `elapsed_ms`。耗时不包含采集和渲染。
 

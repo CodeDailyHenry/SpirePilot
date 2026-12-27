@@ -50,37 +50,53 @@ def line(candidate: Candidate):
 
 def outcome(candidate: Candidate):
     o = candidate.outcome
+    suffix = "（消耗药水）" if o.potion_cost else ""
     if o.pending:
-        return "结算后重算"
+        return "结算后重算" + suffix
     if o.ended:
-        return "结束回合后击杀"
+        return "结束回合后击杀" + suffix
     if o.won:
-        return "本回合击杀"
+        return "本回合击杀" + suffix
     if o.lethal:
-        return f"致命伤害 {o.loss}"
+        return f"致命伤害 {o.loss}" + suffix
     if o.healed:
-        return f"预计净回复 {o.healed}"
-    return f"预计净掉血 {o.loss}" if o.loss else "预计生命不变"
+        return f"预计净回复 {o.healed}" + suffix
+    base = f"预计净掉血 {o.loss}" if o.loss else "预计生命不变"
+    return base + suffix
 
 
 def reason(result: Result):
     best = result.best
     o = best.outcome
+    ignored = (
+        "未参与评估药水：" + "、".join(result.ignored_potions) + "，请自行判断。"
+        if result.ignored_potions
+        else ""
+    )
     if o.pending:
-        return "、".join(o.pending) + "。仅列出当前可判断的步骤，请等新局面后重算。"
+        return (
+            "、".join(o.pending)
+            + "。仅列出当前可判断的步骤，请等新局面后重算。"
+            + ignored
+        )
     change = f"净回复 {o.healed}" if o.healed else f"净掉血 {o.loss}"
     max_hp = f"，最大生命 +{o.max_hp_gain}" if o.max_hp_gain else ""
     if o.ended:
-        return f"结束回合后由持续伤害或反伤击杀，预计{change}{max_hp}。"
+        return f"结束回合后由持续伤害或反伤击杀，预计{change}{max_hp}。" + ignored
     if o.won:
-        return f"清除全部威胁，预计{change}{max_hp}。无需结束回合。"
+        return f"清除全部威胁，预计{change}{max_hp}。无需结束回合。" + ignored
     if result.conditional and not best.steps:
         warning = "直接结束有致命风险。" if o.lethal else ""
-        return warning + "以下效果需结算后重算。" + " / ".join(result.conditional)
+        return (
+            warning
+            + "以下效果需结算后重算。"
+            + " / ".join(result.conditional)
+            + ignored
+        )
     if o.lethal:
-        return "当前方案仍会受到致命伤害，请检查可用药水。"
+        return "当前方案仍会受到致命伤害，请检查可用药水。" + ignored
     if not best.steps:
-        return "继续出牌未改善本回合的战损或击杀结果。"
+        return "继续出牌未改善本回合的战损或击杀结果。" + ignored
     saved = result.baseline.loss - o.loss
     if saved > 0:
         benefit = f"比直接结束回合少掉 {saved} 点生命。"
@@ -94,7 +110,7 @@ def reason(result: Result):
     if max_hp:
         benefit += f"最大生命 +{o.max_hp_gain}。"
     note = next((s for s in result.conditional if "需采集器" in s), "")
-    return f"剩余攻击 {o.incoming}，格挡 {o.block}。{benefit}" + note
+    return f"剩余攻击 {o.incoming}，格挡 {o.block}。{benefit}" + note + ignored
 
 
 def summary(result: Result):

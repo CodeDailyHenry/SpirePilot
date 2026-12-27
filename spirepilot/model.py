@@ -130,6 +130,7 @@ PLAYER_EXTRA_POWERS = {
     "Entangled",
     "DexLoss",
     "Regeneration",
+    "Plated Armor",
 }
 ENEMY_POWERS = {
     "Strength",
@@ -198,6 +199,16 @@ class Card:
 
 
 @dataclass(frozen=True, slots=True)
+class Potion:
+    slot: int
+    id: str
+    name: str
+    potency: int
+    usable: bool
+    target_required: bool
+
+
+@dataclass(frozen=True, slots=True)
 class Enemy:
     name: str
     hp: int
@@ -255,6 +266,8 @@ class State:
     cards_played: int | None = None
     red_skull_active: bool = False
     clay_triggers: int = 0
+    potions: tuple[Potion, ...] = ()
+    potion_cost: int = 0
     pending: tuple[str, ...] = ()
     opaque: bool = False
     info_draws: int = 0
@@ -466,6 +479,20 @@ def _parse(obj):
     )
     if any(c.id == "Normality" for c in hand) and cards_played is None:
         raise Unsupported("手牌含凡庸且缺少本回合已出牌数，请更新采集器")
+    potions = []
+    if "potions" in obj:
+        for item in _items(obj, "potions", 10):
+            pid = _text(item, "id")
+            if pid == "Potion Slot":
+                continue
+            slot = _number(item, "slot", 0, 9)
+            name = _text(item, "name") if "name" in item else pid
+            potency = _number(item, "potency", -99, 9999)
+            usable = item.get("usable", True)
+            target_required = item.get("target_required", False)
+            if type(usable) is not bool or type(target_required) is not bool:
+                raise Unsupported("药水标志异常")
+            potions.append(Potion(slot, pid, name, potency, usable, target_required))
     vulnerable = bool(powers.get("Vulnerable"))
     enemies = tuple(_enemy(e, vulnerable) for e in _items(obj, "enemies", 5))
     if not enemies:
@@ -506,6 +533,8 @@ def _parse(obj):
         tuple((e.vulnerable, e.weak) for e in enemies),
         cards_played,
         red_skull_active,
+        0,
+        tuple(potions),
     )
 
 

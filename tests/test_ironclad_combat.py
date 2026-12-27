@@ -970,3 +970,143 @@ def test_act1_combat_relics_formulas_and_counters(sample):
     sample["hand"] = [dict(id="Slimed", cost=1, upgrades=0)]
     step = apply(parse_state(sample), Action(1))
     assert step.state.pending and not step.state.opaque
+
+
+def test_potions_rescue_lethal_and_keep_no_potion_comparison(sample):
+    # Lethal 20 dmg at 12 HP -> Block Potion rescues and keeps no-potion baseline.
+    sample["player"].update(hp=12, max_hp=80, energy=1, block=0, powers={})
+    sample["enemies"][0].update(
+        id="JawWorm", hp=40, max_hp=40, intent="ATTACK", damage=20, hits=1, attack_base=20, powers={}
+    )
+    sample["hand"] = [dict(id="Strike_R", cost=1, upgrades=0)]
+    sample["potions"] = [
+        dict(
+            slot=0,
+            id="Block Potion",
+            name="格挡药水",
+            potency=12,
+            usable=True,
+            target_required=False,
+        )
+    ]
+    result = search(parse_state(sample))
+    assert not result.best.outcome.lethal
+    assert result.best.outcome.potion_cost > 0
+    assert any(s.action.potion for s in result.best.steps)
+    assert "消耗药水" in outcome(result.best)
+    assert any(c.outcome.potion_cost == 0 for c in result.candidates[1:])
+
+    # Fire Potion kills lethal 20 HP attacker; BloodPotion rescues when HP heals above incoming.
+    sample["enemies"][0].update(hp=20, damage=20, attack_base=20)
+    sample["potions"] = [
+        dict(
+            slot=0,
+            id="Fire Potion",
+            name="火焰药水",
+            potency=20,
+            usable=True,
+            target_required=True,
+        )
+    ]
+    res_fire = search(parse_state(sample))
+    assert res_fire.best.outcome.won and res_fire.best.outcome.potion_cost > 0
+    assert res_fire.best.steps[0].name == "药水 1 火焰药水"
+
+    sample["enemies"][0].update(hp=50, max_hp=50, damage=20, attack_base=20)
+    sample["potions"] = [
+        dict(
+            slot=0,
+            id="BloodPotion",
+            name="嗜血药水",
+            potency=20,
+            usable=True,
+            target_required=False,
+        )
+    ]
+    res_blood = search(parse_state(sample))
+    assert not res_blood.best.outcome.lethal and res_blood.best.outcome.potion_cost > 0
+
+
+def test_potions_avoid_waste_in_hallway_and_scale_in_elite_boss(sample):
+    # Normal hallway low-damage fight: do NOT waste Fire Potion or Strength Potion.
+    sample["player"].update(hp=75, max_hp=80, energy=3, block=0, powers={})
+    sample["enemies"][0].update(
+        id="JawWorm", hp=20, max_hp=42, intent="BUFF", damage=0, hits=0, powers={}
+    )
+    sample["enemies"][0].pop("attack_base", None)
+    sample["hand"] = [
+        dict(id="Strike_R", cost=1, upgrades=0),
+        dict(id="Strike_R", cost=1, upgrades=0),
+        dict(id="Strike_R", cost=1, upgrades=0),
+    ]
+    sample["potions"] = [
+        dict(slot=0, id="Fire Potion", name="火焰药水", potency=20, usable=True, target_required=True),
+        dict(slot=1, id="Strength Potion", name="力量药水", potency=2, usable=True, target_required=False),
+    ]
+    res = search(parse_state(sample))
+    assert res.best.outcome.potion_cost == 0
+
+    # High-HP Boss fight: Strength Potion is actively recommended with no-potion comparison.
+    sample["enemies"] = [
+        dict(
+            id="TheGuardian",
+            name="守护者",
+            hp=220,
+            max_hp=240,
+            block=0,
+            intent="BUFF",
+            damage=0,
+            hits=0,
+            powers={"Mode Shift": 30},
+        )
+    ]
+    sample["potions"] = [
+        dict(slot=0, id="Strength Potion", name="力量药水", potency=2, usable=True, target_required=False),
+    ]
+    res_boss = search(parse_state(sample))
+    assert res_boss.best.outcome.potion_cost > 0
+    assert any(c.outcome.potion_cost == 0 for c in res_boss.candidates[1:])
+
+    # SacredBark potency (40 dmg Fire Potion) and Ancient + Steroid permanent strength combo.
+    sample["relics"] = [dict(id="SacredBark", counter=-1)]
+    sample["potions"] = [
+        dict(slot=0, id="Fire Potion", name="火焰药水", potency=40, usable=True, target_required=True),
+        dict(slot=1, id="Ancient Potion", name="远古药水", potency=1, usable=True, target_required=False),
+        dict(slot=2, id="SteroidPotion", name="活动肌肉药水", potency=5, usable=True, target_required=False),
+    ]
+    s_fire = apply(parse_state(sample), Action(1, 1, potion=True))
+    assert s_fire.state.enemies[0].hp == 180
+    s_anc = apply(parse_state(sample), Action(2, potion=True)).state
+    s_str = apply(s_anc, Action(3, potion=True)).state
+    assert s_str.strength == 5 and s_str.flex == 0
+
+
+def test_unknown_and_passive_potions_degrade_safely_without_stopping_cards(sample):
+    from spirepilot.presentation import reason
+
+    sample["player"].update(hp=70, max_hp=80, energy=2, powers={})
+    sample["enemies"][0].update(hp=40, intent="BUFF", damage=0, hits=0, powers={})
+    sample["enemies"][0].pop("attack_base", None)
+    sample["hand"] = [dict(id="Strike_R", cost=1, upgrades=0)]
+    sample["potions"] = [
+        dict(slot=0, id="FairyPotion", name="瓶中精灵", potency=30, usable=False, target_required=False),
+        dict(slot=1, id="ModdedElixir", name="模组药水", potency=10, usable=True, target_required=False),
+    ]
+    result = search(parse_state(sample))
+    assert result.best.steps and not result.best.steps[0].action.potion
+    assert result.ignored_potions == ("瓶中精灵", "模组药水")
+    assert "未参与评估药水" in reason(result)
+
+    # Exploration potions (Swift / Attack / GamblersBrew / Snecko) trigger info pending, not opaque.
+    sample.update(draw_count=6, discard_count=0)
+    for pid, name, pot in (
+        ("Swift Potion", "迅捷药水", 3),
+        ("AttackPotion", "攻击药水", 1),
+        ("GamblersBrew", "赌徒特酿", 0),
+        ("SneckoOil", "异蛇之油", 5),
+    ):
+        sample["potions"] = [
+            dict(slot=0, id=pid, name=name, potency=pot, usable=True, target_required=False)
+        ]
+        step = apply(parse_state(sample), Action(1, potion=True))
+        assert step.state.pending and not step.state.opaque, pid
