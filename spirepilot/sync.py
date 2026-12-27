@@ -7,11 +7,12 @@ from pathlib import Path
 
 from . import __version__
 from .combat import Result
+from .planning import TITLES, Advice
 
 ADDRESS = ("127.0.0.1", 47321)
 TIMEOUT_MS = 1600
 PHASES = {
-    "idle": "已连接，等待进入战斗",
+    "idle": "等待进入战斗或选择奖励",
     "busy": "出牌或结算中，等待局面稳定",
     "screen": "正在选择或查看其他界面",
     "hidden": "意图不可见，已暂停推荐",
@@ -29,6 +30,7 @@ class Frame:
     sent_ms: int
     phase: str
     state: dict | None
+    choices: bool = False
 
 
 def decode(raw: bytes) -> Frame:
@@ -57,7 +59,15 @@ def decode(raw: bytes) -> Frame:
         phase != "ready" and state is not None
     ):
         raise ValueError("局面与阶段不匹配")
-    return Frame(session, obj["seq"], obj["version"], obj["sent_ms"], phase, state)
+    return Frame(
+        session,
+        obj["seq"],
+        obj["version"],
+        obj["sent_ms"],
+        phase,
+        state,
+        obj.get("choices") is True,
+    )
 
 
 class Feed:
@@ -104,6 +114,8 @@ class Feed:
                     return changed
         self._last = self.current = frame
         self.message = PHASES[frame.phase]
+        if frame.phase == "idle" and not frame.choices:
+            self.message = "等待进入战斗。采集器仅支持战斗。\n如需鲸鱼和地图建议，请退出游戏并运行 install-mod.cmd。"
         return True
 
 
@@ -140,7 +152,7 @@ class History:
                 ),
             )
 
-    def record(self, frame: Frame, result: Result):
+    def record(self, frame: Frame, result: Result | Advice):
         with self.db:
             self.db.execute(
                 "UPDATE frames SET advice=? WHERE session=? AND version=?",
@@ -152,9 +164,19 @@ class History:
             )
 
     def recent(self, limit=200):
-        return self.db.execute(
-            "SELECT id, sent_ms, version FROM frames ORDER BY id DESC LIMIT ?", (limit,)
-        ).fetchall()
+        rows = self.db.execute(
+            "SELECT id, sent_ms, version, snapshot FROM frames ORDER BY id DESC LIMIT ?",
+            (limit,),
+        )
+        entries = []
+        for key, sent, version, raw in rows:
+            try:
+                scene = json.loads(raw).get("scene", "combat")
+                title = "战斗" if scene == "combat" else TITLES.get(scene, "未知")
+            except (ValueError, TypeError, AttributeError, RecursionError):
+                title = "未知"
+            entries.append((key, sent, version, title))
+        return entries
 
     def read(self, row_id):
         row = self.db.execute(

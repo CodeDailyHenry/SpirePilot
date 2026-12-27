@@ -58,6 +58,16 @@ def test_new_game_session_after_timeout(sample):
     assert feed.current.session == "other"
 
 
+def test_old_collector_prompts_upgrade_only_while_idle():
+    feed = Feed()
+    raw = packet(None, phase="idle")
+    assert feed.receive(raw, 1000)
+    assert "install-mod.cmd" in feed.message
+    newer = dict(json.loads(raw), choices=True, version=2, seq=2)
+    assert feed.receive(json.dumps(newer).encode(), 1000)
+    assert "install-mod.cmd" not in feed.message
+
+
 @pytest.mark.parametrize(
     "raw",
     [

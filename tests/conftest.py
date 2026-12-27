@@ -20,18 +20,9 @@ def targets():
 
 
 @pytest.fixture(scope="session")
-def probe_command(tmp_path_factory):
-    from spirepilot.sync import ADDRESS
-
+def java_probe(tmp_path_factory):
     ROOT = EXAMPLES.parent
     tmp_path = tmp_path_factory.mktemp("probe")
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        try:
-            sock.bind(ADDRESS)
-        except OSError:
-            pytest.skip(
-                "Close the live desktop before running loopback integration tests"
-            )
     jdk = Path(os.environ.get("JAVA_HOME", "")) / "bin"
     game = (
         Path(os.environ.get("STEAMAPPS", "D:/steam/steamapps"))
@@ -60,5 +51,18 @@ def probe_command(tmp_path_factory):
         "-classpath",
         cp,
         "spirepilot.Probe",
-        ROOT / "examples/strength.json",
     ]
+
+
+@pytest.fixture(scope="session")
+def probe_command(java_probe):
+    from spirepilot.sync import ADDRESS
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.bind(ADDRESS)
+        except OSError:
+            pytest.skip(
+                "Close the live desktop before running loopback integration tests"
+            )
+    return [*java_probe, EXAMPLES / "strength.json"]

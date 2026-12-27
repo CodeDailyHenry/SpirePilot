@@ -1,0 +1,31 @@
+{
+  "run": "example",
+  "scene": "shop",
+  "character": "IRONCLAD",
+  "act": 1,
+  "floor": 4,
+  "ascension": 7,
+  "player": {"hp":72,"max_hp":80,"gold":99},
+  "relics": [
+    {"id":"Burning Blood","counter":-1}
+  ],
+  "deck": [
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Bash","name":"痛击","type":"ATTACK","upgrades":0,"can_upgrade":true}
+  ],
+  "options": [
+    {"kind":"card","label":"顺劈斩","enabled":true,"price":50,"id":"Cleave"},
+    {"kind":"relic","label":"金刚杵","enabled":true,"price":153,"id":"Vajra"},
+    {"kind":"potion","label":"火焰药水","enabled":true,"price":54,"id":"Fire Potion"},
+    {"kind":"purge","label":"移除一张牌","enabled":true,"price":75},
+    {"kind":"leave","label":"离开","enabled":true}
+  ]
+}

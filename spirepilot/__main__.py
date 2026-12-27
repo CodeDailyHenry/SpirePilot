@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .combat import search
 from .model import parse_state
+from .planning import TITLES, decide
 from .presentation import line, outcome, reason, summary
 from .sync import History
 
@@ -16,6 +17,17 @@ DEFAULT_DB = (
 
 
 def analyze(raw):
+    if isinstance(raw, dict) and raw.get("scene", "combat") != "combat":
+        advice = decide(raw)
+        print(TITLES[advice.scene], advice.note)
+        for i, item in enumerate(advice.options):
+            flag = (
+                "首选" if i == advice.pick else ("可选" if item.enabled else "不可选")
+            )
+            print(f"{i + 1}. {flag}  {item.label}  ·  {item.reason}")
+            if item.path:
+                print(" → ".join(item.path))
+        return
     result = search(parse_state(raw))
     for i, candidate in enumerate(result.candidates, 1):
         print(f"{i}. {line(candidate)}  ·  {outcome(candidate)}")
@@ -24,7 +36,7 @@ def analyze(raw):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="SpirePilot 只读战斗助手")
+    parser = argparse.ArgumentParser(description="SpirePilot 只读决策助手")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="本地回放数据库")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="打开示例窗口")
@@ -38,8 +50,10 @@ def main():
             return 0
         with History(args.db) as history:
             if args.list:
-                for key, sent, version in history.recent():
-                    print(key, datetime.fromtimestamp(sent / 1000), f"v{version}")
+                for key, sent, version, title in history.recent():
+                    print(
+                        key, datetime.fromtimestamp(sent / 1000), title, f"v{version}"
+                    )
                 return 0
             if args.replay is not None:
                 analyze(history.read(args.replay)[0])

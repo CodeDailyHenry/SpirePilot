@@ -39,14 +39,21 @@ public final class Collector implements PostUpdateSubscriber {
         long now = System.currentTimeMillis();
         try {
             String phase = phase();
-            if (!phase.equals("ready")) {
+            boolean choice = phase.equals("choice");
+            if (!choice && !phase.equals("ready")) {
                 observed = null;
                 publisher.publish(phase, null, now);
                 return;
             }
-            if (now >= lastSample && now - lastSample < 45) return;
+            if (now >= lastSample && now - lastSample < (choice ? 90 : 45)) return;
             lastSample = now;
-            JsonObject state = snapshot();
+            JsonObject state = choice ? Choices.capture(AbstractDungeon.getCurrRoom()) : snapshot();
+            if (state == null) {
+                observed = null;
+                publisher.publish("screen", null, now);
+                return;
+            }
+            describeRun(state);
             // A changed hand, target or energy cancels advice before confirmation.
             if (!state.equals(observed)) {
                 publisher.publish("busy", null, now);
@@ -68,11 +75,13 @@ public final class Collector implements PostUpdateSubscriber {
         if (!CardCrawlGame.isInARun() || AbstractDungeon.currMapNode == null
                 || AbstractDungeon.player == null) return "idle";
         AbstractRoom room = AbstractDungeon.getCurrRoom();
-        if (room == null || room.phase != AbstractRoom.RoomPhase.COMBAT
-                || room.isBattleOver) return "idle";
-        if (AbstractDungeon.isScreenUp) return "screen";
+        if (room == null) return "idle";
         if (AbstractDungeon.isFadingIn || AbstractDungeon.isFadingOut) return "busy";
         if (Settings.isDailyRun || Settings.isTrial || Settings.isEndless) return "mode";
+        if ((room.phase != AbstractRoom.RoomPhase.COMBAT || room.isBattleOver)
+                && Choices.applicable(room)) return "choice";
+        if (AbstractDungeon.isScreenUp) return "screen";
+        if (room.phase != AbstractRoom.RoomPhase.COMBAT || room.isBattleOver) return "idle";
         AbstractPlayer player = AbstractDungeon.player;
         GameActionManager manager = AbstractDungeon.actionManager;
         if (manager == null || room.monsters == null || player.isDead || player.isDying
@@ -112,18 +121,30 @@ public final class Collector implements PostUpdateSubscriber {
         return multi.getBoolean(monster) ? count.getInt(monster) : 1;
     }
 
-    private JsonObject snapshot() throws ReflectiveOperationException {
+    private void describeRun(JsonObject obj) {
         AbstractPlayer player = AbstractDungeon.player;
         if (run == null || playerIdentity != System.identityHashCode(player)) {
             run = UUID.randomUUID().toString();
             playerIdentity = System.identityHashCode(player);
         }
-        JsonObject obj = new JsonObject();
         obj.addProperty("run", run);
         obj.addProperty("character", player.chosenClass.name());
         obj.addProperty("act", AbstractDungeon.actNum);
         obj.addProperty("floor", AbstractDungeon.floorNum);
         obj.addProperty("ascension", AbstractDungeon.ascensionLevel);
+        JsonArray relics = new JsonArray();
+        for (AbstractRelic relic : player.relics) {
+            JsonObject item = new JsonObject();
+            item.addProperty("id", relic.relicId);
+            item.addProperty("counter", relic.counter);
+            relics.add(item);
+        }
+        obj.add("relics", relics);
+    }
+
+    private JsonObject snapshot() throws ReflectiveOperationException {
+        AbstractPlayer player = AbstractDungeon.player;
+        JsonObject obj = new JsonObject();
         obj.addProperty("turn", GameActionManager.turn);
         JsonObject self = creature(player);
         self.addProperty("energy", EnergyPanel.totalCount);
@@ -142,15 +163,6 @@ public final class Collector implements PostUpdateSubscriber {
             hand.add(item);
         }
         obj.add("hand", hand);
-        JsonArray relics = new JsonArray();
-        for (AbstractRelic relic : player.relics) {
-            JsonObject item = new JsonObject();
-            item.addProperty("id", relic.relicId);
-            item.addProperty("counter", relic.counter);
-            relics.add(item);
-        }
-        obj.add("relics", relics);
-
         JsonArray enemies = new JsonArray();
         for (AbstractMonster monster : AbstractDungeon.getMonsters().monsters) {
             if (monster.isDeadOrEscaped() || monster.isDying) continue;

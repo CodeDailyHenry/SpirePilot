@@ -2,6 +2,7 @@ import json
 import os
 import socket
 import time
+from pathlib import Path
 
 import pytest
 
@@ -214,3 +215,49 @@ def test_busy_cancels_slow_calculation_and_its_notice(window, sample, monkeypatc
     wait_for(window, "84 伤害")
     assert not window.busy_notice.isActive()
     assert "离线示例" in window.status.text()
+
+
+def choice(name):
+    file = Path(__file__).parents[1] / "examples" / (name + ".json")
+    return json.loads(file.read_text(encoding="utf8"))
+
+
+def test_live_neow_map_combat_reward_and_history(window, sample):
+    send(window, 1, "ready", choice("neow"))
+    wait_for(window, "最大生命值 +8")
+    assert "鲸鱼开局" in content(window)
+    assert window.history.read(1)[1]["pick"] == 1
+    send(window, 2, "busy")
+    window.tick()
+    assert "最大生命值 +8" not in content(window)
+    send(window, 3, "ready", choice("map"))
+    wait_for(window, "地图选路")
+    assert "篝火" in content(window)
+    from spirepilot.views import RoutePreview
+
+    preview = window.findChild(RoutePreview)
+    assert preview.columns == (1, 1, 2, 3)
+    assert not preview.grab().isNull()
+    send(window, 4, "ready", sample)
+    wait_for(window, "84 伤害")
+    send(window, 5, "ready", choice("card_reward"))
+    wait_for(window, "卡牌奖励")
+    assert "84 伤害" not in content(window)
+    assert window.history.read(4)[1]["scene"] == "card_reward"
+    window.modes[2].click()
+    assert "卡牌奖励" in window.picker.itemText(0)
+    assert "战斗" in window.picker.itemText(1)
+    window.picker.setCurrentIndex(3)
+    wait_for(window, "最大生命值 +8")
+    assert len(window.history.recent()) == 4
+
+
+def test_planning_examples_and_malformed_scene(window):
+    window.modes[1].click()
+    for name, title in (("campfire", "篝火"), ("shop", "商店"), ("event", "事件")):
+        window.picker.setCurrentIndex(window.picker.findData(name + ".json"))
+        wait_for(window, title)
+    window.modes[0].click()
+    send(window, 1, "ready", {"scene": "neow"})
+    wait_for(window, "暂停推荐")
+    assert "事件" not in content(window)

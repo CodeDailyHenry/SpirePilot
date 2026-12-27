@@ -1,0 +1,30 @@
+{
+  "run": "example",
+  "scene": "card_reward",
+  "character": "IRONCLAD",
+  "act": 1,
+  "floor": 1,
+  "ascension": 7,
+  "player": {"hp":72,"max_hp":80,"gold":99},
+  "relics": [
+    {"id":"Burning Blood","counter":-1}
+  ],
+  "deck": [
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Bash","name":"痛击","type":"ATTACK","upgrades":0,"can_upgrade":true}
+  ],
+  "options": [
+    {"kind":"card","label":"连续拳","enabled":true,"id":"Pummel"},
+    {"kind":"card","label":"顺劈斩","enabled":true,"id":"Cleave"},
+    {"kind":"card","label":"铁斩波","enabled":true,"id":"Iron Wave"},
+    {"kind":"skip","label":"跳过","enabled":true}
+  ]
+}

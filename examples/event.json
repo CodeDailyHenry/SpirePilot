@@ -1,0 +1,30 @@
+{
+  "run": "example",
+  "scene": "event",
+  "character": "IRONCLAD",
+  "act": 1,
+  "floor": 5,
+  "ascension": 7,
+  "player": {"hp":33,"max_hp":80,"gold":120},
+  "relics": [
+    {"id":"Burning Blood","counter":-1}
+  ],
+  "deck": [
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Bash","name":"痛击","type":"ATTACK","upgrades":0,"can_upgrade":true}
+  ],
+  "options": [
+    {"kind":"heal","label":"香蕉 · 恢复 26 点生命","enabled":true},
+    {"kind":"max_hp","label":"甜甜圈 · 最大生命值 +5","enabled":true},
+    {"kind":"relic_curse","label":"盒子 · 获得遗物和一张诅咒","enabled":true}
+  ],
+  "event": "BigFish"
+}

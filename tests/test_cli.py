@@ -27,3 +27,10 @@ def test_single_json(monkeypatch, capsys):
     )
     assert main() == 0
     assert "2 号 绿虱子" in capsys.readouterr().out
+
+
+def test_neow_cli(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["spirepilot", "--analyze", "examples/neow.json"])
+    assert main() == 0
+    text = capsys.readouterr().out
+    assert "鲸鱼开局" in text and "最大生命值 +8" in text

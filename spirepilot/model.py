@@ -33,6 +33,24 @@ RELICS = {
     "War Paint",
     "Whetstone",
     "Empty Cage",
+    "NeowsBlessing",
+    "Black Blood",
+    "Singing Bowl",
+    "Sozu",
+    "WingedGreaves",
+    "Fusion Hammer",
+    "Coffee Dripper",
+    "Pantograph",
+    "Membership Card",
+    "Smiling Mask",
+    "Cursed Key",
+    "Philosopher's Stone",
+    "Ectoplasm",
+    "SlaversCollar",
+    "Tiny House",
+    "Molten Egg 2",
+    "Toxic Egg 2",
+    "Frozen Egg 2",
 }
 ENEMIES = {
     "Cultist",
@@ -46,6 +64,10 @@ ENEMIES = {
     "SlaverRed",
     "SlaverBlue",
     "Looter",
+    "Sentry",
+    "GremlinFat",
+    "GremlinThief",
+    "GremlinTsundere",
 }
 ATTACKS = {"ATTACK", "ATTACK_BUFF", "ATTACK_DEBUFF", "ATTACK_DEFEND"}
 PASSIVE = {
@@ -88,6 +110,7 @@ class Enemy:
     incoming: int
     vulnerable: int
     curl: int
+    artifact: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,7 +165,16 @@ def _enemy(obj):
     if kind not in ENEMIES:
         raise Unsupported(f"暂未支持敌人 · {kind}")
     powers = _powers(
-        obj, {"Strength", "Vulnerable", "Curl Up", "Ritual", "Weakened", "Thievery"}
+        obj,
+        {
+            "Strength",
+            "Vulnerable",
+            "Curl Up",
+            "Ritual",
+            "Weakened",
+            "Thievery",
+            "Artifact",
+        },
     )
     intent = _text(obj, "intent")
     damage = _number(obj, "damage")
@@ -160,6 +192,7 @@ def _enemy(obj):
         damage * hits,
         powers.get("Vulnerable", 0),
         powers.get("Curl Up", 0),
+        powers.get("Artifact", 0),
     )
 
 
@@ -185,7 +218,10 @@ def _parse(obj):
         cid = _text(item, "id")
         if cid not in CARDS:
             raise Unsupported(f"暂未支持手牌 · {item.get('name') or cid}")
-        cost = _number(item, "cost", -2 if CARDS[cid].get("unplayable") else 0, 999)
+        if CARDS[cid].get("x_cost"):
+            cost = _number(item, "cost", -1, -1)
+        else:
+            cost = _number(item, "cost", -2 if CARDS[cid].get("unplayable") else 0, 999)
         level = _number(item, "upgrades", 0, 1)
         for stat in ("damage", "block"):
             field = "base_" + stat
@@ -198,7 +234,7 @@ def _parse(obj):
         raise Unsupported("没有存活敌人")
     return State(
         hp,
-        _number(player, "energy"),
+        _number(player, "energy", 0, 99),
         _number(player, "block", 0, 999),
         powers.get("Strength", 0),
         powers.get("Dexterity", 0),

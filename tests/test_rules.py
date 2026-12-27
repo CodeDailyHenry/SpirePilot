@@ -13,6 +13,8 @@ from spirepilot.model import Unsupported, parse_state
         ("Twin Strike", 10, 14),
         ("Pummel", 8, 10),
         ("Anger", 6, 8),
+        ("Wild Strike", 12, 17),
+        ("Reckless Charge", 7, 10),
         ("Carnage", 20, 28),
         ("Bludgeon", 32, 42),
         ("Body Slam", 11, 11),
@@ -115,3 +117,38 @@ def test_pummel_stops_at_kill_without_switching_targets(targets):
     assert step.damage == 6
     assert [e.hp for e in step.state.enemies] == [12, 0]
     assert "2 × 3 = 6 伤害" in step.played.events
+
+
+def test_thunderclap_and_bash_against_artifact(targets):
+    targets["player"].update(powers={})
+    targets["relics"] += [dict(id=rid, counter=0) for rid in ("NeowsBlessing", "Sozu")]
+    for enemy in targets["enemies"]:
+        enemy.update(id="Sentry", hp=40, powers={})
+    targets["enemies"][0]["powers"] = {"Artifact": 1}
+    targets["hand"] = [
+        dict(id="Thunderclap", cost=1, upgrades=0),
+        dict(id="Bash", cost=2, upgrades=0),
+    ]
+    targets["player"]["energy"] = 3
+    first = apply(parse_state(targets), Action(1))
+    assert first.damage == 8
+    assert [(e.artifact, e.vulnerable) for e in first.state.enemies] == [(0, 0), (0, 1)]
+    assert apply(first.state, Action(2, 1)).state.enemies[0].vulnerable == 2
+    assert apply(first.state, Action(2, 2)).damage == 12
+
+
+def test_whirlwind_spends_current_energy_per_target(targets):
+    for enemy in targets["enemies"]:
+        enemy.update(hp=60, powers={})
+    targets["player"].update(energy=3, powers={"Strength": 1})
+    targets["hand"] = [
+        dict(id="Defend_R", cost=1, upgrades=0),
+        dict(id="Whirlwind", cost=-1, upgrades=1),
+    ]
+    state = apply(parse_state(targets), Action(1)).state
+    step = apply(state, Action(2))
+    assert step.played.cost == 2 and step.state.energy == 0
+    assert step.damage == 36 and [e.hp for e in step.state.enemies] == [42, 42]
+    targets["hand"][1]["cost"] = 0
+    with pytest.raises(Unsupported):
+        parse_state(targets)

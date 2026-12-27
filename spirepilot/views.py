@@ -1,7 +1,7 @@
 """Qt widgets for a single, immutable decision view."""
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QFrame,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from .model import ATTACKS
+from .planning import TITLES
 from .presentation import card_name, intent, line, outcome, play_text, reason
 
 
@@ -76,7 +77,7 @@ def waiting(layout, message, demo, connected):
     panel.addWidget(title)
     if not connected:
         tip = label(
-            "在 ModTheSpire 启用 BaseMod 和 SpirePilot。\n进入战斗后，助手会自动读取局面。",
+            "在 ModTheSpire 启用 BaseMod 和 SpirePilot。\n进入鲸鱼开局或战斗后自动同步。",
             "muted",
             True,
         )
@@ -87,6 +88,141 @@ def waiting(layout, message, demo, connected):
         show.clicked.connect(demo)
         panel.addWidget(show, 0, Qt.AlignCenter)
     panel.addSpacing(16)
+
+
+class RoutePreview(QWidget):
+    """Show the next few reachable rows at their in-game column positions."""
+
+    names = {
+        "fight": "战斗",
+        "elite": "精英",
+        "burning": "强精英",
+        "event": "？",
+        "shop": "商店",
+        "rest": "篝火",
+        "chest": "宝箱",
+    }
+
+    def __init__(self, raw, best):
+        super().__init__()
+        self.columns = best.columns[:5]
+        self.rows = []
+        first = min(node["y"] for node in raw["nodes"])
+        reachable = set(raw["starts"])
+        for y in range(first, first + len(self.columns)):
+            nodes = [n for n in raw["nodes"] if n["y"] == y and n["x"] in reachable]
+            self.rows.append(nodes)
+            reachable = {x for n in nodes for x in n["next"]}
+        self.setFixedHeight(36 * len(self.rows) + 20)
+        self.setAccessibleName("从下往上，推荐路线" + "，".join(best.path))
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        font = painter.font()
+        font.setPixelSize(12)
+        painter.setFont(font)
+        mint = QColor("#70dfbc")
+
+        def center(x, i):
+            return QPoint(
+                round((x + 0.5) * self.width() / 7), self.height() - 38 - i * 36
+            )
+
+        for i, nodes in enumerate(self.rows[:-1]):
+            for n in nodes:
+                for x in n["next"]:
+                    active = n["x"] == self.columns[i] and x == self.columns[i + 1]
+                    painter.setPen(
+                        QPen(mint, 3) if active else QPen(QColor("#52617a"), 1)
+                    )
+                    painter.drawLine(center(n["x"], i), center(x, i + 1))
+        for i, nodes in enumerate(self.rows):
+            for n in nodes:
+                pos = center(n["x"], i)
+                rect = QRect(pos.x() - 22, pos.y() - 11, 44, 22)
+                active = n["x"] == self.columns[i]
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(mint if active else QColor("#2b384a"))
+                painter.drawRoundedRect(rect, 6, 6)
+                painter.setPen(QColor("#0f2722" if active else "#c4cfde"))
+                painter.drawText(rect, Qt.AlignCenter, self.names[n["kind"]])
+        painter.setPen(QColor("#9cacc0"))
+        for x in range(7):
+            rect = QRect(center(x, 0).x() - 20, self.height() - 19, 40, 18)
+            painter.drawText(rect, Qt.AlignCenter, str(x + 1))
+        painter.end()
+
+
+class ChoicePane(QWidget):
+    """The labels follow the game's order even when a later option is preferred."""
+
+    def __init__(self, raw, advice):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 4, 0)
+        layout.setSpacing(11)
+        heading = row(layout)
+        heading.addWidget(label(TITLES[advice.scene], "title"))
+        heading.addStretch()
+        where = "开局" if not raw["floor"] else f"第 {raw['floor']} 层"
+        heading.addWidget(
+            label(f"铁甲战士   /   进阶 {raw['ascension']}   /   {where}", "muted")
+        )
+        p = raw["player"]
+        strip = box(layout, "panel", 10, 7, True)
+        for title, value, style in (
+            ("生命", f"{p['hp']}/{p['max_hp']}", "coral"),
+            ("金币", p["gold"], "amber"),
+            ("牌组", len(raw["deck"]), "blue"),
+        ):
+            strip.addStretch()
+            strip.addWidget(label(title, style))
+            strip.addWidget(label(value, "number"))
+            strip.addStretch()
+        best = advice.best
+        hero = box(layout, "reco" if best else "warning", 14, 8)
+        if best:
+            hero.addWidget(
+                label(
+                    "建议下一步" if best.path else f"推荐选项   {advice.pick + 1:02d}",
+                    "mint",
+                )
+            )
+            hero.addWidget(label(best.label, "action", True))
+            hero.addWidget(label(best.reason, "", True))
+            if best.path:
+                hero.addWidget(label("  →  ".join(best.path), "muted", True))
+        else:
+            hero.addWidget(label("暂无可靠推荐", "amber"))
+        hero.addWidget(label(advice.note, "muted", True))
+        if best and best.columns:
+            panel = box(layout, "panel", 10, 5)
+            panel.addWidget(
+                label("路线预览   ·   从下往上，绿色为推荐路线", "section", True)
+            )
+            panel.addWidget(RoutePreview(raw, best))
+        layout.addWidget(
+            label("可达路线" if advice.scene == "map" else "选项比较", "section")
+        )
+        rows = box(layout, "panel", 12, 9)
+        for i, option in enumerate(advice.options):
+            if i:
+                divider(rows)
+            header = row(rows)
+            chosen = i == advice.pick
+            header.addWidget(label(f"{i + 1:02d}", "mint" if chosen else "muted"))
+            style = "mint" if chosen else ("white" if option.enabled else "muted")
+            header.addWidget(label(option.label, style, True), 1)
+            if chosen:
+                header.addWidget(label("首选", "tag"))
+            elif not option.enabled:
+                header.addWidget(label("不可选", "small"))
+            if not chosen:
+                rows.addWidget(label(option.reason, "muted", True))
+                if option.path:
+                    rows.addWidget(label("  →  ".join(option.path), "muted", True))
+        layout.addStretch()
 
 
 class BattlePane(QWidget):
@@ -231,6 +367,7 @@ def board(layout, raw, result):
             for key, name in (
                 ("Vulnerable", "易伤"),
                 ("Curl Up", "蜷身"),
+                ("Artifact", "人工制品"),
                 ("Ritual", "仪式"),
             )
             if key in powers
@@ -255,7 +392,8 @@ def board(layout, raw, result):
         header.addWidget(label(f"{i + 1:02d}", "small"))
         header.addStretch()
         cost = card["cost"]
-        header.addWidget(label(f"{cost} 费" if cost >= 0 else "—", "amber"))
+        fee = f"{cost} 费" if cost >= 0 else ("X 费" if cost == -1 else "—")
+        header.addWidget(label(fee, "amber"))
         name = label(card_name(card), "mint" if chosen else "white", True)
         name.setAlignment(Qt.AlignCenter)
         inner.addWidget(name)

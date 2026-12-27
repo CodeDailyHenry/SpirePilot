@@ -1,0 +1,30 @@
+{
+  "run": "example",
+  "scene": "neow",
+  "character": "IRONCLAD",
+  "act": 1,
+  "floor": 0,
+  "ascension": 7,
+  "player": {"hp":72,"max_hp":80,"gold":99},
+  "relics": [
+    {"id":"Burning Blood","counter":-1}
+  ],
+  "deck": [
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Bash","name":"痛击","type":"ATTACK","upgrades":0,"can_upgrade":true}
+  ],
+  "options": [
+    {"kind":"REMOVE_CARD","label":"从牌组中移除一张牌","enabled":true,"drawback":"NONE"},
+    {"kind":"TEN_PERCENT_HP_BONUS","label":"最大生命值 +8","enabled":true,"drawback":"NONE"},
+    {"kind":"TRANSFORM_TWO_CARDS","label":"失去所有金币。变化 2 张牌","enabled":true,"drawback":"NO_GOLD"},
+    {"kind":"BOSS_RELIC","label":"失去初始遗物，获得一件随机首领遗物","enabled":true,"drawback":"NONE"}
+  ]
+}

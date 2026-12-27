@@ -33,6 +33,7 @@ final class Publisher {
 
         JsonObject envelope = new JsonObject();
         envelope.addProperty("schema", 1);
+        envelope.addProperty("choices", true);
         envelope.addProperty("session", session);
         envelope.addProperty("seq", ++sequence);
         envelope.addProperty("version", version);

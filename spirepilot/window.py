@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from . import __version__, views
 from .combat import search
 from .model import Unsupported, parse_state
+from .planning import decide
 from .presentation import summary
 from .sync import ADDRESS, Feed
 from .views import box, label, row
@@ -32,6 +33,12 @@ EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 SCENES = [
     ("力量翻倍  ·  单体斩杀", "strength.json"),
     ("双目标  ·  残血防守", "targets.json"),
+    ("鲸鱼开局  ·  四选一", "neow.json"),
+    ("地图选路  ·  低血量分岔", "map.json"),
+    ("卡牌奖励  ·  补充群攻", "card_reward.json"),
+    ("篝火  ·  休息与锻造", "campfire.json"),
+    ("商店  ·  购买与离开", "shop.json"),
+    ("事件  ·  大鱼", "event.json"),
 ]
 
 
@@ -60,7 +67,7 @@ class Window(QWidget):
             self.feed.message = f"无法监听端口 {address[1]}，请检查助手是否已运行"
 
         self.setObjectName("window")
-        self.setWindowTitle(f"SpirePilot  ·  战斗助手  {__version__}")
+        self.setWindowTitle(f"SpirePilot  ·  决策助手  {__version__}")
         self.setWindowIcon(QIcon(views.emblem(48)))
         self.setStyleSheet(
             Path(__file__).with_name("style.qss").read_text(encoding="utf-8")
@@ -134,9 +141,11 @@ class Window(QWidget):
             for title, path in SCENES:
                 self.picker.addItem(title, path)
         elif index == 2:
-            for key, sent, version in self.history.recent():
+            for key, sent, version, title in self.history.recent():
                 stamp = datetime.fromtimestamp(sent / 1000).strftime("%m-%d  %H:%M:%S")
-                self.picker.addItem(f"#{key}    {stamp}    ·    局面 v{version}", key)
+                self.picker.addItem(
+                    f"#{key}    {stamp}    ·    {title} v{version}", key
+                )
         self.picker.setVisible(self.picker.count() > 0)
         self.picker.blockSignals(False)
         self.refresh()
@@ -178,7 +187,7 @@ class Window(QWidget):
                 if frame and frame.phase == "busy":
                     # Invalidate immediately. Only the visual notice is delayed.
                     if not self.pause_board():
-                        self.scroll.setWidget(label("正在同步战斗局面", "muted"))
+                        self.scroll.setWidget(label("正在同步局面", "muted"))
                         self.info.setText(self.error or "仅提供建议，由你操作")
                     self.busy_notice.start(450)
                     return
@@ -199,13 +208,26 @@ class Window(QWidget):
         except (OSError, ValueError, sqlite3.Error) as error:
             self.render(message=f"无法读取局面 · {error}")
             return
+        if isinstance(raw, dict) and raw.get("scene", "combat") != "combat":
+            try:
+                advice = decide(raw)
+            except Unsupported as error:
+                self.render(message=f"暂停推荐 · {error}")
+                return
+            if frame:
+                self.record(frame, advice)
+            self.scroll.setWidget(views.ChoicePane(raw, advice))
+            self.scroll.verticalScrollBar().setValue(0)
+            self.info.setText(self.error or "按当前资源比较 · 仅供参考")
+            return
         try:
             state = parse_state(raw)
         except Unsupported as error:
             self.render(raw, message=f"暂停推荐 · {error}")
             return
         if frame:
-            self.pause_board()
+            if not self.pause_board():
+                self.render(raw)
         else:
             self.render(raw)
         stop = Event()
@@ -253,11 +275,14 @@ class Window(QWidget):
             self.render(raw, message=f"计算已暂停 · {error}")
             return
         if source:
-            try:
-                self.history.record(source, result)
-            except (sqlite3.Error, UnicodeError):
-                self.error = "回放写入失败"
+            self.record(source, result)
         self.render(raw, result=result)
+
+    def record(self, frame, answer):
+        try:
+            self.history.record(frame, answer)
+        except (sqlite3.Error, UnicodeError):
+            self.error = "回放写入失败"
 
     def render(self, raw=None, result=None, message=""):
         self.info.setText(

@@ -1,0 +1,38 @@
+{
+  "run": "example",
+  "scene": "map",
+  "character": "IRONCLAD",
+  "act": 1,
+  "floor": 5,
+  "ascension": 7,
+  "player": {"hp":25,"max_hp":88,"gold":120},
+  "relics": [
+    {"id":"Burning Blood","counter":-1}
+  ],
+  "deck": [
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Strike_R","name":"打击","type":"ATTACK","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Defend_R","name":"防御","type":"SKILL","upgrades":0,"can_upgrade":true},
+    {"id":"Bash","name":"痛击","type":"ATTACK","upgrades":0,"can_upgrade":true}
+  ],
+  "starts": [
+    1,
+    4
+  ],
+  "nodes": [
+    {"x":1,"y":5,"kind":"rest","next":[1,3]},
+    {"x":4,"y":5,"kind":"elite","next":[3,4]},
+    {"x":1,"y":6,"kind":"fight","next":[2]},
+    {"x":3,"y":6,"kind":"event","next":[2,4]},
+    {"x":4,"y":6,"kind":"elite","next":[4]},
+    {"x":2,"y":7,"kind":"shop","next":[3]},
+    {"x":4,"y":7,"kind":"rest","next":[3]},
+    {"x":3,"y":8,"kind":"chest","next":[]}
+  ]
+}

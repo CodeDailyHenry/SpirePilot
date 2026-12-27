@@ -98,7 +98,8 @@ def apply(state: State, action: Action) -> Step:
     card = next(c for c in state.hand if c.slot == action.slot)
     rule, level = card.rule, card.upgrades
     enemies = list(state.enemies)
-    energy = state.energy - card.cost
+    paid = state.energy if rule.get("x_cost") else card.cost
+    energy = state.energy - paid
     block, strength = state.block, state.strength
     trace = []
     damage = 0
@@ -112,7 +113,8 @@ def apply(state: State, action: Action) -> Step:
     if "target" in rule:
         for i, enemy in enumerate(enemies):
             if enemy.hp and (action.target == i + 1 or rule["target"] == "all"):
-                for _ in range(rule.get("hits", (1, 1))[level]):
+                hits = paid if rule.get("x_cost") else rule.get("hits", (1, 1))[level]
+                for _ in range(hits):
                     queue.append(("hit", i))
                 if "vulnerable" in rule:
                     queue.append(("vulnerable", i))
@@ -160,12 +162,18 @@ def apply(state: State, action: Action) -> Step:
             )
             trace.append(f"蜷身 +{enemy.curl} 格挡")
         elif effect == "vulnerable":
+            if enemy.artifact:
+                enemies[i] = replace(enemy, artifact=enemy.artifact - 1)
+                trace.append(f"{enemy.name} 的人工制品抵消易伤")
+                continue
             amount = rule[effect][level]
             enemies[i] = replace(enemy, vulnerable=enemy.vulnerable + amount)
             trace.append(f"易伤 +{amount}")
 
     if rule.get("exhaust"):
         trace.append("消耗")
+    if "shuffle" in rule:
+        trace.append(f"将{rule['shuffle']}洗入抽牌堆")
     next_state = replace(
         state,
         energy=energy,
@@ -180,7 +188,7 @@ def apply(state: State, action: Action) -> Step:
     elif rule.get("target") == "all":
         target = "全体敌人"
     return Step(
-        next_state, Played(action, card.name, target, card.cost, damage, tuple(trace))
+        next_state, Played(action, card.name, target, paid, damage, tuple(trace))
     )
 
 
