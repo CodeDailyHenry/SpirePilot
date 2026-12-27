@@ -81,6 +81,38 @@ def test_java_action_catalog_identity_and_dead_monster_offset(java_probe):
     assert "raw=1" in output
 
 
+def test_java_action_executor_guards_and_dry_run_audit(java_probe, tmp_path):
+    from spirepilot.sync import History
+
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    db_path = tmp_path / "exec_audit.sqlite3"
+    server = DecisionTCPServer(("127.0.0.1", 0), db_path=db_path).start_background()
+    port = server.server_address[1]
+    try:
+        cmd = [
+            java_probe[0],
+            f"-Dspirepilot.bridgePort={port}",
+            "-Dspirepilot.noAutoSpawn=true",
+            *java_probe[1:],
+            "--executor",
+            str(examples / "uppercut_v64.json"),
+        ]
+        output = subprocess.check_output(cmd, timeout=15, encoding="utf-8")
+        assert "EXECUTOR_OK" in output
+    finally:
+        server.stop_background()
+
+    with History(db_path) as history:
+        actions = history.recent_actions()
+        statuses = [row[10] for row in actions]
+        reasons = [row[12] for row in actions]
+        assert "dry_run" in statuses
+        assert "rejected" in statuses
+        assert "duplicate_decision" in reasons
+        assert "stale_strategy" in reasons
+        assert "not_executable" in reasons
+
+
 def test_installed_game_choice_fields_and_neow_types(java_probe):
     output = subprocess.check_output([*java_probe, "--api"], timeout=10, text=True)
     types = {}

@@ -1,6 +1,6 @@
 # SpirePilot 开发交接
 
-用中文与用户沟通。SpirePilot 是 Windows 上的《杀戮尖塔》一代只读决策助手，当前范围为铁甲战士第一章。只读玩家可见信息，所有计算和回放留在本机，操作由玩家完成。不发送游戏指令，不读取隐藏随机结果，不把启发式评分解释为胜率。
+用中文与用户沟通。SpirePilot 是 Windows 上的《杀戮尖塔》一代中文决策助手，默认以**只读高亮提示**运行，所有计算和回放留在本机。从桌面 v0.7.0 / Mod v0.3.2 起，经用户本机显式触发后支持受限的执行能力：`F9` 单步执行（先支持战斗出牌、选敌、明确结束回合，后续扩展药水与流程）、`F7` / `-Dspirepilot.dryRun=true` 演练模式（仅记录拟执行动作不触发游戏操作），示例与历史回放**永远没有执行权**。始终只读玩家可见信息，绝不读取隐藏随机结果、抽牌顺序或未揭晓房间内容，绝不把启发式评分解释为胜率。
 
 ## 接手与同步
 
@@ -35,7 +35,7 @@
 
 | 要核对的内容 | 代码与约定 |
 |---|---|
-| 采集与通信 | [Collector](collector/src/spirepilot/Collector.java) 和 [Choices](collector/src/spirepilot/Choices.java) 读取战斗与选择界面。[Publisher](collector/src/spirepilot/Publisher.java) 通过本机 UDP 47321 单向发送。字段与失效条件见[协议](docs/protocol.md) |
+| 采集与通信 | [Collector](collector/src/spirepilot/Collector.java)、[Choices](collector/src/spirepilot/Choices.java)、[ActionCatalog](collector/src/spirepilot/ActionCatalog.java)、[HudRenderer](collector/src/spirepilot/HudRenderer.java) 与 [ActionExecutor](collector/src/spirepilot/ActionExecutor.java) 负责游戏内采集、动作绑定、HUD 绘制与受限执行。[Publisher](collector/src/spirepilot/Publisher.java) 保留 UDP 47321 只读兼容，[BridgeClient](collector/src/spirepilot/BridgeClient.java) 通过 TCP 47322 双向通信。字段与失效条件见[协议](docs/protocol.md) |
 | 构筑 | [ironclad.py](spirepilot/ironclad.py) 定义选牌效果与权重，[builds.py](spirepilot/builds.py) 的 `Plan` 按牌组与遗物计算短板、方向和保留目标。规则范围见[覆盖说明](docs/coverage.md) |
 | 非战斗建议 | [planning.py](spirepilot/planning.py) 处理可用性、并列、局部比较和历史建议展示。[routes.py](spirepilot/routes.py) 比较可达路线 |
 | 战斗 | [model.py](spirepilot/model.py) 校验快照，[cards.json](spirepilot/cards.json) 定义卡牌规则，[effects.py](spirepilot/effects.py) 处理单次出牌和回合末效果，[combat.py](spirepilot/combat.py) 搜索单回合出牌顺序 |

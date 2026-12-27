@@ -30,6 +30,7 @@ public final class Collector implements PostUpdateSubscriber {
     private final Publisher publisher = new Publisher();
     private final BridgeClient bridge = new BridgeClient();
     private final HudRenderer hud = new HudRenderer();
+    private final ActionExecutor executor = new ActionExecutor();
     private JsonObject observed;
     private long lastSample;
     private int playerIdentity;
@@ -50,8 +51,14 @@ public final class Collector implements PostUpdateSubscriber {
 
     @Override
     public void receivePostUpdate() {
-        if (Gdx.input != null && Gdx.input.isKeyJustPressed(Input.Keys.F8)) {
-            hud.toggleVisible();
+        if (Gdx.input != null) {
+            if (Gdx.input.isKeyJustPressed(Input.Keys.F8)) {
+                hud.toggleVisible();
+            }
+            if (Gdx.input.isKeyJustPressed(Input.Keys.F7)) {
+                executor.toggleDryRun();
+                hud.setModeLabel(executor.isDryRun() ? "演练模式(F7)" : "只读·F9单步");
+            }
         }
         long now = System.currentTimeMillis();
         try {
@@ -65,6 +72,14 @@ public final class Collector implements PostUpdateSubscriber {
             }
             // Refresh HUD with latest matching decision even between sample ticks.
             refreshHud(!choice);
+            if (!choice && Gdx.input != null && Gdx.input.isKeyJustPressed(Input.Keys.F9)) {
+                String runId = lastBridgeState != null && lastBridgeState.has("run")
+                        ? lastBridgeState.get("run").getAsString() : run;
+                executor.executeLiveCombatStep(
+                        bridge, hud, runId, bridgeVersion, currentCatalog,
+                        bridge.latestResponse(), bridge.strategyRev(),
+                        currentCatalog != null && lastBridgeState != null, "f9");
+            }
             if (now >= lastSample && now - lastSample < (choice ? 90 : 45)) return;
             lastSample = now;
             JsonObject state = choice ? Choices.capture(AbstractDungeon.getCurrRoom()) : snapshot();
@@ -98,6 +113,7 @@ public final class Collector implements PostUpdateSubscriber {
 
     private void syncBridgeInvalid(String phase) {
         currentCatalog = null;
+        executor.resetForInvalidation();
         hud.clear("idle".equals(phase) ? "" : ("busy".equals(phase) ? "结算中…" : ""));
         if (lastBridgeState != null || !phase.equals(lastBridgePhase)) {
             bridgeVersion++;
@@ -123,11 +139,13 @@ public final class Collector implements PostUpdateSubscriber {
             currentCatalog = choice
                     ? ActionCatalog.buildChoice(decisionId, state)
                     : ActionCatalog.buildCombat(decisionId);
+            executor.onNewStableVersion(bridge, runId, bridgeVersion);
             bridge.requestDecision(runId, bridgeVersion, decisionId, state, currentCatalog.toWire());
         }
     }
 
     private void refreshHud(boolean combatReady) {
+        hud.setModeLabel(executor.isDryRun() ? "演练模式(F7)" : "只读·F9单步");
         if (!bridge.isConnected()) {
             hud.clear("未连接本地决策服务");
             return;

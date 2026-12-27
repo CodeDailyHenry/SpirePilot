@@ -69,6 +69,12 @@ public final class Probe {
                 || !Modifier.isPublic(potion.getField("hb").getModifiers())) {
             throw new AssertionError("Hitbox fields");
         }
+        gameClass("cards.CardQueueItem").getConstructor(
+                gameClass("cards.AbstractCard"), gameClass("monsters.AbstractMonster"));
+        gameClass("ui.buttons.EndTurnButton").getMethod("disable", boolean.class);
+        if (!Modifier.isPublic(gameClass("actions.GameActionManager").getField("cardQueue").getModifiers())) {
+            throw new AssertionError("cardQueue");
+        }
         for (String type : new String[]{"NeowRewardType", "NeowRewardDrawback"}) {
             for (Field field : gameClass("neow.NeowReward$" + type).getDeclaredFields()) {
                 if (field.isEnumConstant()) System.out.println(type + " " + field.getName());
@@ -151,6 +157,61 @@ public final class Probe {
                 throw new AssertionError("Dead-enemy raw index offset broken");
             }
             System.out.println("CATALOG_OK " + a2.cardUuid + " " + b2.cardUuid + " raw=" + a2.rawMonsterIndex);
+            return;
+        }
+        if (args[0].equals("--executor")) {
+            int tcpPort = Integer.parseInt(System.getProperty("spirepilot.bridgePort"));
+            if (tcpPort == 47322 || tcpPort < 1 || tcpPort > 65535) {
+                throw new AssertionError("Unsafe test TCP port");
+            }
+            String json = new String(Files.readAllBytes(Paths.get(args[1])), StandardCharsets.UTF_8);
+            JsonObject state = new JsonParser().parse(json).getAsJsonObject();
+            ActionCatalog catalog = ActionCatalog.buildFromSnapshotForTest("combat-1", state, new int[]{1});
+            BridgeClient client = new BridgeClient(tcpPort);
+            try {
+                long deadline = System.currentTimeMillis() + 5000;
+                while (!client.isConnected() && System.currentTimeMillis() < deadline) Thread.sleep(25);
+                if (!client.isConnected()) throw new AssertionError("Bridge failed to connect");
+                client.requestDecision("exec-run", 1, "combat-1", state, catalog.toWire());
+                while (client.latestResponse() == null && System.currentTimeMillis() < deadline) Thread.sleep(25);
+                JsonObject resp = client.latestResponse();
+                if (resp == null) throw new AssertionError("No response");
+
+                ActionExecutor exec = new ActionExecutor();
+                exec.setDryRun(true);
+                ActionExecutor.CheckResult r1 = exec.executeDryRun(
+                        client, "exec-run", 1, catalog, resp, 0, true, "f9");
+                if (!r1.allowed || !"dry_run".equals(r1.status)) {
+                    throw new AssertionError("First dry_run failed: " + r1.reason);
+                }
+                // Duplicate press / duplicate response must be rejected!
+                ActionExecutor.CheckResult r2 = exec.executeDryRun(
+                        client, "exec-run", 1, catalog, resp, 0, true, "f9");
+                if (r2.allowed || !"duplicate_decision".equals(r2.reason)) {
+                    throw new AssertionError("Duplicate was not rejected: " + r2.reason);
+                }
+                // Stale strategy_rev must be rejected!
+                ActionExecutor.CheckResult r3 = exec.executeDryRun(
+                        client, "exec-run", 1, catalog, resp, 1, true, "f9");
+                if (r3.allowed || !"stale_strategy".equals(r3.reason)) {
+                    throw new AssertionError("Stale strategy was not rejected: " + r3.reason);
+                }
+                // Non-executable response must be rejected!
+                JsonObject nonExec = new JsonParser().parse(resp.toString()).getAsJsonObject();
+                nonExec.addProperty("decision_id", "combat-2");
+                nonExec.getAsJsonArray("ranked").get(0).getAsJsonObject().addProperty("executable", false);
+                ActionCatalog cat2 = ActionCatalog.buildFromSnapshotForTest("combat-2", state, new int[]{1});
+                ActionExecutor.CheckResult r4 = exec.executeDryRun(
+                        client, "exec-run", 2, cat2, nonExec, 0, true, "f9");
+                if (r4.allowed || !"not_executable".equals(r4.reason)) {
+                    throw new AssertionError("Non-executable was not rejected: " + r4.reason);
+                }
+                // Wait briefly for action_events to flush over TCP.
+                Thread.sleep(250);
+                System.out.println("EXECUTOR_OK");
+            } finally {
+                client.close();
+            }
             return;
         }
         String json = new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8);

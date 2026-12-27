@@ -215,7 +215,7 @@ final class HudRenderer implements PostRenderSubscriber {
         }
 
         FontHelper.renderFontLeftTopAligned(sb, FontHelper.tipBodyFont,
-                "F8 隐藏提示", x + pad, curY, MUTED);
+                "F7 演练 · F8 隐藏 · F9 单步", x + pad, curY, MUTED);
     }
 
     private void renderHiddenBadge(SpriteBatch sb) {
