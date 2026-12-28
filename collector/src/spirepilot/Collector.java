@@ -16,10 +16,13 @@ import com.megacrit.cardcrawl.core.Settings;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.monsters.AbstractMonster;
 import com.megacrit.cardcrawl.orbs.AbstractOrb;
+import com.megacrit.cardcrawl.orbs.EmptyOrbSlot;
 import com.megacrit.cardcrawl.potions.AbstractPotion;
 import com.megacrit.cardcrawl.potions.PotionSlot;
 import com.megacrit.cardcrawl.powers.AbstractPower;
 import com.megacrit.cardcrawl.powers.CombustPower;
+import com.megacrit.cardcrawl.powers.PanachePower;
+import com.megacrit.cardcrawl.powers.TheBombPower;
 import com.megacrit.cardcrawl.relics.AbstractRelic;
 import com.megacrit.cardcrawl.rooms.AbstractRoom;
 import com.megacrit.cardcrawl.ui.panels.EnergyPanel;
@@ -42,11 +45,12 @@ public final class Collector implements PostUpdateSubscriber {
     private JsonObject lastBridgeState;
     private ActionCatalog currentCatalog;
     private int lastBridgeEpoch;
-    private Field multi, count, combustCost;
+    private int lastBridgeStrategyRev = -1;
+    private Field multi, count, combustCost, panacheDamage, bombDamage;
     private boolean loggedError;
 
     public static void initialize() {
-        DebugLog.log("INIT SpirePilot Mod v0.5.0");
+        DebugLog.log("INIT SpirePilot Mod v0.7.0");
         Collector collector = new Collector();
         BaseMod.subscribe(collector);
         BaseMod.subscribe(collector.hud);
@@ -56,6 +60,9 @@ public final class Collector implements PostUpdateSubscriber {
     public void receivePostUpdate() {
         long now = System.currentTimeMillis();
         if (Gdx.input != null) {
+            if (Gdx.input.isKeyJustPressed(Input.Keys.F6)) {
+                cycleStrategy();
+            }
             if (Gdx.input.isKeyJustPressed(Input.Keys.F8)) {
                 hud.toggleVisible();
                 DebugLog.log("HOTKEY F8 hudVisible=" + hud.isVisible());
@@ -78,7 +85,7 @@ public final class Collector implements PostUpdateSubscriber {
             if (Gdx.input.isKeyJustPressed(Input.Keys.F11)) {
                 DebugLog.log("HOTKEY F11 act=" + AbstractDungeon.actNum + " dryRun=" + executor.isDryRun());
                 autoDriver.toggleFullRun(now, AbstractDungeon.actNum, executor.isDryRun());
-                hud.setNotice(autoDriver.isFullRunMode() ? "F11 整章自动流程运行中" : autoDriver.stopReason());
+                hud.setNotice(autoDriver.isFullRunMode() ? "F11 一键自动爬塔运行中" : autoDriver.stopReason());
                 updateModeLabel();
             }
             if (autoDriver.isEnabled()) {
@@ -119,21 +126,38 @@ public final class Collector implements PostUpdateSubscriber {
                 hud.setNotice(autoDriver.stopReason());
                 updateModeLabel();
             }
-            // Handle in-combat HandCardSelectScreen (e.g. True Grit+, Burning Pact) while F10/F11 is active.
-            if (inCombat && AbstractDungeon.isScreenUp
-                    && AbstractDungeon.screen == AbstractDungeon.CurrentScreen.HAND_SELECT
-                    && autoDriver.isEnabled()) {
-                autoDriver.stepHandSelect(executor, bridge, run, bridgeVersion, now);
-                updateModeLabel();
+            // Handle in-combat popup screens (HandCardSelect / GridCardSelect / Discovery CardReward)
+            // while F10/F11 is active so special cards like Hologram, Seek, Scry, Survivor never stall.
+            if (inCombat && AbstractDungeon.isScreenUp && autoDriver.isEnabled()) {
+                if (AbstractDungeon.screen == AbstractDungeon.CurrentScreen.HAND_SELECT) {
+                    autoDriver.stepHandSelect(executor, bridge, run, bridgeVersion, now);
+                    hud.setNotice(autoDriver.isEnabled() ? executor.lastNotice() : autoDriver.stopReason());
+                    updateModeLabel();
+                } else if (AbstractDungeon.screen == AbstractDungeon.CurrentScreen.GRID) {
+                    autoDriver.stepCombatGrid(executor, bridge, run, bridgeVersion, now);
+                    hud.setNotice(autoDriver.isEnabled() ? executor.lastNotice() : autoDriver.stopReason());
+                    updateModeLabel();
+                } else if (AbstractDungeon.screen == AbstractDungeon.CurrentScreen.CARD_REWARD) {
+                    autoDriver.stepCombatCardReward(executor, bridge, run, bridgeVersion, now);
+                    hud.setNotice(autoDriver.isEnabled() ? executor.lastNotice() : autoDriver.stopReason());
+                    updateModeLabel();
+                }
             }
-            // Handle GridCardSelectScreen confirmation popup during F11 full-act run.
-            if (AbstractDungeon.isScreenUp
+            // Handle non-combat GridCardSelectScreen confirmation or non-standard grid screens (e.g. Duplicator/Bonfire/Bottle).
+            if (!inCombat && AbstractDungeon.isScreenUp
                     && AbstractDungeon.screen == AbstractDungeon.CurrentScreen.GRID
                     && AbstractDungeon.gridSelectScreen != null
-                    && AbstractDungeon.gridSelectScreen.confirmScreenUp
                     && autoDriver.isFullRunMode()) {
-                autoDriver.stepGridConfirm(executor, bridge, run, bridgeVersion, now);
-                updateModeLabel();
+                if (AbstractDungeon.gridSelectScreen.confirmScreenUp) {
+                    autoDriver.stepGridConfirm(executor, bridge, run, bridgeVersion, now);
+                    updateModeLabel();
+                } else if (!AbstractDungeon.gridSelectScreen.forUpgrade
+                        && !AbstractDungeon.gridSelectScreen.forPurge
+                        && !AbstractDungeon.gridSelectScreen.forTransform) {
+                    autoDriver.stepFallbackNonCombatGrid(executor, bridge, run, bridgeVersion, now);
+                    hud.setNotice(autoDriver.isFullRunMode() ? executor.lastNotice() : autoDriver.stopReason());
+                    updateModeLabel();
+                }
             }
 
             String phase = phase();
@@ -230,14 +254,17 @@ public final class Collector implements PostUpdateSubscriber {
 
     private void syncBridgeReady(JsonObject state, boolean choice) {
         int epoch = bridge.connectionEpoch();
+        int rev = bridge.strategyRev();
         boolean reconnected = bridge.isConnected() && epoch != lastBridgeEpoch;
-        if (!state.equals(lastBridgeState) || reconnected) {
+        boolean strategyChanged = bridge.isConnected() && rev != lastBridgeStrategyRev;
+        if (!state.equals(lastBridgeState) || reconnected || strategyChanged) {
             if (!state.equals(lastBridgeState)) {
                 bridgeVersion++;
             }
             lastBridgePhase = "ready";
             lastBridgeState = state;
             lastBridgeEpoch = epoch;
+            lastBridgeStrategyRev = rev;
             String scene = state.has("scene") ? state.get("scene").getAsString() : "combat";
             String decisionId = scene + "-" + bridgeVersion;
             String runId = state.has("run") ? state.get("run").getAsString() : run;
@@ -247,9 +274,82 @@ public final class Collector implements PostUpdateSubscriber {
             executor.onNewStableVersion(bridge, runId, bridgeVersion);
             autoDriver.noteProgress(bridgeVersion, System.currentTimeMillis());
             DebugLog.log("DECISION_REQ id=" + decisionId + " act=" + AbstractDungeon.actNum
-                    + " floor=" + AbstractDungeon.floorNum + " actions=" + currentCatalog.size());
+                    + " floor=" + AbstractDungeon.floorNum + " rev=" + rev
+                    + " actions=" + currentCatalog.size());
             bridge.requestDecision(runId, bridgeVersion, decisionId, state, currentCatalog.toWire());
         }
+    }
+
+    private static String[] focusesForChar(String charName) {
+        if ("THE_SILENT".equals(charName)) return new String[]{"poison", "shiv", "discard"};
+        if ("DEFECT".equals(charName)) return new String[]{"frost", "lightning", "claw"};
+        if ("WATCHER".equals(charName)) return new String[]{"stance", "mantra", "retain"};
+        return new String[]{"strength", "exhaust", "block"};
+    }
+
+    private static String focusLabel(String focus) {
+        if (focus == null) return "";
+        switch (focus) {
+            case "strength": return "力量";
+            case "exhaust": return "烧牌";
+            case "block": return "盾战";
+            case "poison": return "中毒";
+            case "shiv": return "小刀";
+            case "discard": return "弃牌";
+            case "frost": return "冰霜集中";
+            case "lightning": return "雷电能力";
+            case "claw": return "零费爪击";
+            case "stance": return "姿态切换";
+            case "mantra": return "神格真言";
+            case "retain": return "保留预见";
+            default: return focus;
+        }
+    }
+
+    private static String strategyText(String mode, String focus) {
+        if ("prefer".equals(mode) && focus != null) return "偏好 · " + focusLabel(focus);
+        if ("lock".equals(mode) && focus != null) return "锁定 · " + focusLabel(focus);
+        return "智能构筑";
+    }
+
+    private void cycleStrategy() {
+        if (!CardCrawlGame.isInARun() || AbstractDungeon.player == null) return;
+        String charName = AbstractDungeon.player.chosenClass.name();
+        String[] focuses = focusesForChar(charName);
+        String curMode = bridge.strategyMode();
+        String curFocus = bridge.strategyFocus();
+        String nextMode = "auto";
+        String nextFocus = null;
+        if ("auto".equals(curMode) || curFocus == null) {
+            nextMode = "prefer";
+            nextFocus = focuses[0];
+        } else {
+            int idx = -1;
+            for (int i = 0; i < focuses.length; i++) {
+                if (focuses[i].equals(curFocus)) {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx < 0) {
+                nextMode = "prefer";
+                nextFocus = focuses[0];
+            } else if ("prefer".equals(curMode)) {
+                nextMode = "lock";
+                nextFocus = focuses[idx];
+            } else if (idx + 1 < focuses.length) {
+                nextMode = "prefer";
+                nextFocus = focuses[idx + 1];
+            } else {
+                nextMode = "auto";
+                nextFocus = null;
+            }
+        }
+        String label = strategyText(nextMode, nextFocus);
+        DebugLog.log("HOTKEY F6 strategy=" + nextMode + ":" + nextFocus + " (" + label + ")");
+        hud.setStrategyLabel(label);
+        hud.setNotice("已切换策略：" + label);
+        bridge.setStrategy(nextMode, nextFocus);
     }
 
     private boolean isCombatActive() {
@@ -260,14 +360,15 @@ public final class Collector implements PostUpdateSubscriber {
 
     private void updateModeLabel() {
         hud.setDryRun(executor.isDryRun());
+        hud.setStrategyLabel(strategyText(bridge.strategyMode(), bridge.strategyFocus()));
         if (autoDriver.isFullRunMode()) {
-            hud.setModeLabel("整章自动(F11)");
+            hud.setModeLabel("爬塔(F11)");
         } else if (autoDriver.isEnabled()) {
-            hud.setModeLabel("自动战斗(F10)");
+            hud.setModeLabel("战斗(F10)");
         } else if (executor.isDryRun()) {
-            hud.setModeLabel("演练模式(F7)");
+            hud.setModeLabel("演练(F7)");
         } else {
-            hud.setModeLabel("只读·F9/F10/F11");
+            hud.setModeLabel("只读提示");
         }
     }
 
@@ -293,11 +394,12 @@ public final class Collector implements PostUpdateSubscriber {
         if (room == null) return "idle";
         if (AbstractDungeon.isFadingIn || AbstractDungeon.isFadingOut) return "busy";
         if (Settings.isDailyRun || Settings.isTrial || Settings.isEndless) return "mode";
+        AbstractPlayer player = AbstractDungeon.player;
+        if (player.isDead || player.isDying) return "busy";
         if ((room.phase != AbstractRoom.RoomPhase.COMBAT || room.isBattleOver)
                 && Choices.applicable(room)) return "choice";
         if (AbstractDungeon.isScreenUp) return "screen";
         if (room.phase != AbstractRoom.RoomPhase.COMBAT || room.isBattleOver) return "idle";
-        AbstractPlayer player = AbstractDungeon.player;
         GameActionManager manager = AbstractDungeon.actionManager;
         if (manager == null || room.monsters == null || player.isDead || player.isDying
                 || player.isEndingTurn || player.endTurnQueued || player.isDraggingCard
@@ -309,6 +411,14 @@ public final class Collector implements PostUpdateSubscriber {
                 || !manager.cardQueue.isEmpty() || !manager.monsterQueue.isEmpty()
                 || AbstractDungeon.turnPhaseEffectActive || GameActionManager.turn < 1) return "busy";
         if (player.hasRelic("Runic Dome")) return "hidden";
+        // Wait for all living monsters to finish initializing their intent on combat start.
+        for (AbstractMonster m : room.monsters.monsters) {
+            if (m == null || m.isDeadOrEscaped() || m.isDying) continue;
+            if (m.intent == null || m.intent == AbstractMonster.Intent.DEBUG
+                    || m.intent == AbstractMonster.Intent.NONE) {
+                return "busy";
+            }
+        }
         return "ready";
     }
 
@@ -318,7 +428,10 @@ public final class Collector implements PostUpdateSubscriber {
         obj.addProperty("max_hp", actor.maxHealth);
         obj.addProperty("block", actor.currentBlock);
         JsonObject powers = new JsonObject();
-        for (AbstractPower power : actor.powers) powers.addProperty(power.ID, power.amount);
+        for (AbstractPower power : actor.powers) {
+            if (power == null || power.ID == null || power.ID.isEmpty()) continue;
+            powers.addProperty(power.ID, power.amount);
+        }
         obj.add("powers", powers);
         return obj;
     }
@@ -349,6 +462,7 @@ public final class Collector implements PostUpdateSubscriber {
         obj.addProperty("ascension", AbstractDungeon.ascensionLevel);
         JsonArray relics = new JsonArray();
         for (AbstractRelic relic : player.relics) {
+            if (relic == null || relic.relicId == null || relic.relicId.isEmpty()) continue;
             JsonObject item = new JsonObject();
             item.addProperty("id", relic.relicId);
             item.addProperty("counter", relic.counter);
@@ -368,7 +482,8 @@ public final class Collector implements PostUpdateSubscriber {
         obj.addProperty("turn", GameActionManager.turn);
         JsonObject self = creature(player);
         self.addProperty("energy", EnergyPanel.totalCount);
-        // The Combust tooltip shows both the total damage and the HP cost.
+        // The Combust, Panache, and The Bomb tooltips expose their internal HP loss / damage values.
+        JsonArray bombs = new JsonArray();
         for (AbstractPower power : player.powers) {
             if (power instanceof CombustPower) {
                 if (combustCost == null) {
@@ -376,7 +491,25 @@ public final class Collector implements PostUpdateSubscriber {
                     combustCost.setAccessible(true);
                 }
                 self.addProperty("combust_cost", combustCost.getInt(power));
+            } else if (power instanceof PanachePower) {
+                if (panacheDamage == null) {
+                    panacheDamage = PanachePower.class.getDeclaredField("damage");
+                    panacheDamage.setAccessible(true);
+                }
+                self.addProperty("panache_damage", panacheDamage.getInt(power));
+            } else if (power instanceof TheBombPower) {
+                if (bombDamage == null) {
+                    bombDamage = TheBombPower.class.getDeclaredField("damage");
+                    bombDamage.setAccessible(true);
+                }
+                JsonObject b = new JsonObject();
+                b.addProperty("turns", power.amount);
+                b.addProperty("damage", bombDamage.getInt(power));
+                bombs.add(b);
             }
+        }
+        if (bombs.size() > 0) {
+            self.add("the_bombs", bombs);
         }
         obj.add("player", self);
 
@@ -401,11 +534,14 @@ public final class Collector implements PostUpdateSubscriber {
             JsonArray orbs = new JsonArray();
             if (player.orbs != null) {
                 for (AbstractOrb orb : player.orbs) {
-                    if (orb == null || "Empty".equals(orb.ID)) continue;
+                    if (orb == null || orb instanceof EmptyOrbSlot
+                            || orb.ID == null || orb.ID.isEmpty() || "Empty".equals(orb.ID)) {
+                        continue;
+                    }
                     JsonObject o = new JsonObject();
                     o.addProperty("id", orb.ID);
-                    o.addProperty("evoke", orb.evokeAmount);
-                    o.addProperty("passive", orb.passiveAmount);
+                    o.addProperty("evoke", Math.max(0, orb.evokeAmount));
+                    o.addProperty("passive", Math.max(0, orb.passiveAmount));
                     orbs.add(o);
                 }
             }
@@ -440,11 +576,14 @@ public final class Collector implements PostUpdateSubscriber {
         JsonArray potions = new JsonArray();
         for (int i = 0; i < player.potions.size(); i++) {
             AbstractPotion potion = player.potions.get(i);
-            if (potion == null || potion instanceof PotionSlot) continue;
+            if (potion == null || potion instanceof PotionSlot
+                    || potion.ID == null || potion.ID.isEmpty() || "Potion Slot".equals(potion.ID)) {
+                continue;
+            }
             JsonObject item = new JsonObject();
             item.addProperty("slot", i);
             item.addProperty("id", potion.ID);
-            item.addProperty("name", potion.name);
+            item.addProperty("name", (potion.name != null && !potion.name.isEmpty()) ? potion.name : potion.ID);
             item.addProperty("potency", potion.getPotency());
             item.addProperty("usable", potion.canUse());
             item.addProperty("target_required", potion.targetRequired);
@@ -454,11 +593,15 @@ public final class Collector implements PostUpdateSubscriber {
 
         JsonArray hand = new JsonArray();
         for (AbstractCard card : player.hand.group) {
+            if (card == null || card.cardID == null || card.cardID.isEmpty()) continue;
             JsonObject item = new JsonObject();
             item.addProperty("id", card.cardID);
             item.addProperty("uuid", card.uuid.toString());
-            item.addProperty("name", card.name);
-            item.addProperty("cost", card.freeToPlayOnce ? 0 : card.costForTurn);
+            item.addProperty("name", (card.name != null && !card.name.isEmpty()) ? card.name : card.cardID);
+            int cardCost = (card.cost == -1 || card.cost == -2)
+                    ? card.cost
+                    : (card.freeToPlayOnce ? 0 : card.costForTurn);
+            item.addProperty("cost", cardCost);
             item.addProperty("upgrades", card.timesUpgraded);
             item.addProperty("base_damage", card.baseDamage);
             item.addProperty("base_block", card.baseBlock);
@@ -470,10 +613,11 @@ public final class Collector implements PostUpdateSubscriber {
         obj.add("hand", hand);
         JsonArray enemies = new JsonArray();
         for (AbstractMonster monster : AbstractDungeon.getMonsters().monsters) {
-            if (monster.isDeadOrEscaped() || monster.isDying) continue;
+            if (monster == null || monster.isDeadOrEscaped() || monster.isDying
+                    || monster.id == null || monster.id.isEmpty()) continue;
             JsonObject enemy = creature(monster);
             enemy.addProperty("id", monster.id);
-            enemy.addProperty("name", monster.name);
+            enemy.addProperty("name", (monster.name != null && !monster.name.isEmpty()) ? monster.name : monster.id);
             String intent = monster.intent.name();
             boolean attack = intent.startsWith("ATTACK");
             enemy.addProperty("intent", intent);

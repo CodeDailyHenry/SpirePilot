@@ -43,6 +43,8 @@ final class BridgeClient {
     private final java.util.concurrent.atomic.AtomicInteger connectionEpoch =
             new java.util.concurrent.atomic.AtomicInteger(0);
     private volatile int strategyRev = 0;
+    private volatile String strategyMode = "auto";
+    private volatile String strategyFocus = null;
     private volatile Process managedProcess;
     private volatile Socket socket;
 
@@ -85,6 +87,14 @@ final class BridgeClient {
 
     int strategyRev() {
         return strategyRev;
+    }
+
+    String strategyMode() {
+        return strategyMode;
+    }
+
+    String strategyFocus() {
+        return strategyFocus;
     }
 
     JsonObject latestResponse() {
@@ -179,6 +189,9 @@ final class BridgeClient {
                 }
                 s.setSoTimeout(100);
                 outbox.clear();
+                strategyRev = 0;
+                strategyMode = "auto";
+                strategyFocus = null;
                 connected.set(true);
                 connectionEpoch.incrementAndGet();
                 backoffMs = 300;
@@ -232,11 +245,22 @@ final class BridgeClient {
         String type = str(msg, "type");
         if ("strategy_ack".equals(type) && msg.has("strategy_rev")) {
             strategyRev = msg.get("strategy_rev").getAsInt();
+            strategyMode = msg.has("mode") && !msg.get("mode").isJsonNull()
+                    ? msg.get("mode").getAsString() : "auto";
+            strategyFocus = msg.has("focus") && !msg.get("focus").isJsonNull()
+                    ? msg.get("focus").getAsString() : null;
             latestResponse.set(null);
+            DebugLog.log("STRATEGY_ACK rev=" + strategyRev + " mode=" + strategyMode + " focus=" + strategyFocus);
             return;
         }
         if ("decision_stale".equals(type) && msg.has("strategy_rev")) {
             strategyRev = msg.get("strategy_rev").getAsInt();
+            if (msg.has("mode") && !msg.get("mode").isJsonNull()) {
+                strategyMode = msg.get("mode").getAsString();
+            }
+            if (msg.has("focus")) {
+                strategyFocus = msg.get("focus").isJsonNull() ? null : msg.get("focus").getAsString();
+            }
             latestResponse.set(null);
             return;
         }

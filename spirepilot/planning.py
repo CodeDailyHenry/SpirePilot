@@ -188,6 +188,71 @@ SHOP_RELICS = {
     "CloakClasp": (94, "回合末每保留 1 张手牌获 1 格挡，观者保留与过牌体系强力防线。"),
     "Melange": (84, "每次洗牌预见 3 张，减少鬼抽并联动涅槃。"),
     "TeardropLocket": (98, "开战自带平静姿态，首回合切愤怒直接多 2 能量，观者顶级遗物。"),
+    # Remaining vanilla purchasable Common/Uncommon/Rare/Shop relics (127/127 complete)
+    "TheAbacus": (82, "每次洗牌获 6 格挡，过牌快与小牌库防线极佳。"),
+    "Ancient Tea Set": (83, "经过篝火后下战首回合 +2 能量，强力开局提速。"),
+    "Art of War": (85, "未打攻击牌的次合 +1 能量，技能/毒/充能球卡组极稳。"),
+    "Bird Faced Urn": (92, "每打一张能力牌回 2 血，能力流续航神遗物。"),
+    "Blood Vial": (81, "每战开局回 2 生命，积少成多的稳健续航。"),
+    "Blue Candle": (78, "可主动消耗诅咒牌，防卡手且配合烧牌/自损体系。"),
+    "Boot": (76, "1～4 点穿甲攻击伤抬升至 5 点，克制天罚与低伤多段。"),
+    "Bottled Flame": (78, "绑定一张核心攻击牌固有上手，首回合爆发更稳。"),
+    "Bottled Lightning": (88, "绑定一张关键技能牌固有上手（如神化/寻找/战略大师）。"),
+    "Bottled Tornado": (91, "绑定一张核心能力牌固有上手，彻底解决慢热问题。"),
+    "Brimstone": (72, "每回合敌我各 +2/+1 力量，极高爆发但需注意心脏 15 连击。"),
+    "CaptainsWheel": (91, "第三回合自动 18 格挡，精准应对精英/首领第三回合重击。"),
+    "Cauldron": (74, "立刻获得 5 瓶随机药水，适合空槽多或持白兽/树皮时购入。"),
+    "Centennial Puzzle": (93, "每战首次掉血抽 3 张牌，极其强力的防卡手保障。"),
+    "CeramicFish": (68, "每次加牌获 9 金币，越早入手经济回报越可观。"),
+    "The Courier": (90, "商店永久 8 折且自动补货，搭配大额金币或会员卡极强。"),
+    "Darkstone Periapt": (66, "每次获诅咒加 6 最大生命，常规对局触发有限。"),
+    "Discerning Monocle": (80, "商店物品全部 8 折，后续多次进店收益扎实。"),
+    "DollysMirror": (94, "直接复制牌组最强核心牌（含升级），上限极高。"),
+    "Dream Catcher": (73, "篝火休息额外选牌，适合需要频繁回血的发育局。"),
+    "Du-Vu Doll": (75, "每张诅咒开战 +1 力量，高进阶自带进阶之灾保底 +1 力量。"),
+    "Eternal Feather": (88, "进篝火按牌组厚度免费回血，大幅解放锻造机会。"),
+    "Frozen Egg 2": (93, "之后获得的能力牌全部自动升级，全职业极强滚雪球遗物。"),
+    "Frozen Eye": (82, "可查看抽牌堆精确顺序，大幅提升预见/过牌操作上限。"),
+    "Gambling Chip": (101, "每战首回合免费换任意张手牌，全游最顶级启动遗物之一。"),
+    "Ginger": (86, "完全免疫虚弱，稳定保障输出下限。"),
+    "Girya": (84, "篝火可举重永久 +1 力量（最多 3 次），长线输出稳定。"),
+    "HandDrill": (72, "击破敌人格挡附 2 层易伤，对盾类敌人与高塔之盾有效。"),
+    "Ice Cream": (96, "多余能量保留到下回合，大幅放大爆发与 X 费卡上限。"),
+    "Incense Burner": (103, "每 6 回合获得 1 层无实体，掌控计数可完美硬吃心脏大招。"),
+    "Juzu Bracelet": (70, "问号房不再遇普通怪，偏向避战找事件。"),
+    "Lizard Tail": (95, "免死一次并回至半血，终幕心脏战顶级保命保险。"),
+    "Magic Flower": (87, "战斗内回复效果 +50%，搭配噬咬/收割/嗜血药水极强。"),
+    "Mango": (86, "立即 +14 最大生命并回血，简单直接的生存补强。"),
+    "Matryoshka": (80, "接下来 2 个普通宝箱双遗物，早买收益稳健。"),
+    "MawBank": (84, "每爬一层 +12 金币（商店消费前有效），早拿滚经济极强。"),
+    "MealTicket": (82, "每次进商店免费回 15 血，极佳的长途续航遗物。"),
+    "Molten Egg 2": (89, "之后获得的攻击牌自动升级，显著提升中期战斗力。"),
+    "Old Coin": (92, "立即获得 300 金币，直接拉满商店购买力。"),
+    "Omamori": (85, "抵消接下来 2 次诅咒，大幅提升二三章事件收益上限。"),
+    "Pantograph": (87, "首领战开局回 25 生命，大幅降低 Boss 战前休息压力。"),
+    "Peace Pipe": (86, "篝火可永久删牌，显著加快牌组精简成型。"),
+    "Pear": (82, "立即 +10 最大生命并回血，稳健提高血量上限。"),
+    "Pocketwatch": (94, "本回合出牌 ≤3 张则下回合多抽 3 张，高费卡组核心引擎。"),
+    "Prayer Wheel": (95, "普通战多一次选牌奖励，极大加速成型与找稀有核心。"),
+    "PreservedInsect": (94, "精英敌人生命直接 -25%，大幅降低全塔精英战损。"),
+    "PrismaticShard": (58, "混入跨职业牌，娱乐上限高但容易稀释本职业核心协同。"),
+    "Question Card": (93, "每次选牌多 1 个选项，稳定提升卡组质量。"),
+    "Regal Pillow": (80, "篝火休息额外回 15 血，大幅降低残血回复成本。"),
+    "Shovel": (81, "篝火可挖掘遗物，血线健康且关键牌已升级时收益高。"),
+    "Singing Bowl": (88, "跳过选牌改为 +2 最大生命，后期无脑堆血神遗物。"),
+    "StoneCalendar": (79, "第 7 回合末全体 52 伤，慢速防御流保底终结手段。"),
+    "Strange Spoon": (76, "消耗牌 50% 概率不消耗改入弃牌，配合灵体/强大一次性牌强。"),
+    "Strawberry": (78, "立即 +7 最大生命并回血，基础生存补强。"),
+    "Sundial": (90, "每洗牌 3 次回 2 能量，小牌库与过牌流无限循环核心。"),
+    "Tiny Chest": (72, "每 4 个问号房必出宝箱，偏向事件路线的长线投资。"),
+    "Toxic Egg 2": (96, "之后获得的技能牌全部自动升级，全游最强三蛋之首。"),
+    "Toy Ornithopter": (84, "每喝一瓶药水回 5 血，强化药水续航价值。"),
+    "Turnip": (89, "完全免疫脆弱，大幅提升面对心脏与精英时的格挡稳定性。"),
+    "Unceasing Top": (79, "手牌打空自动抽 1 张，低费零费卡组爆发强。"),
+    "War Paint": (78, "立即随机升级 2 张技能牌，即时战力提升明显。"),
+    "Whetstone": (77, "立即随机升级 2 张攻击牌，前期过渡收益扎实。"),
+    "White Beast Statue": (91, "战后必掉药水，显著增强精英与首领战资源储备。"),
+    "WingedGreaves": (88, "3 次无视连线飞行选路，精准抢精英/篝火/商店路线。"),
 }
 
 SHOP_POTIONS = {
@@ -230,6 +295,13 @@ SHOP_POTIONS = {
     "BottledMiracle": (66, "手牌增加 2 张零费保留奇迹，灵活补能量启动爆发。"),
     "StancePotion": (68, "随时进入平静或愤怒，极佳的急救退怒或斩杀提速药水。"),
     "Ambrosia": (78, "直接进入神格（+3 能量与 3 倍伤害），全游最强斩杀药水之一。"),
+    # Remaining vanilla potions (42/42 complete)
+    "CultistPotion": (74, "获得仪式每回合永久加力量，长战与心脏战顶级成长药水。"),
+    "DistilledChaos": (63, "免费打出抽牌堆顶 3 张牌，爆发高但顺序随机。"),
+    "EntropicBrew": (68, "将所有空药水栏位填满随机药水，空槽多时性价比极高。"),
+    "LiquidMemories": (69, "从弃牌堆取回 1 张本回合零费的牌，精准再打核心爆发或保命牌。"),
+    "SmokeBomb": (60, "非首领战直接逃生保命，可救急避开致命精英或高伤怪。"),
+    "SneckoOil": (61, "立即抽 5 张并随机费用，卡手危急回合可强行翻盘。"),
 }
 
 BOSS_RELICS = {
@@ -466,7 +538,7 @@ def _event(event_name, kind, obj, ratio, gold, plan, relics):
             return 55, "低价删牌，当前牌组移除收益一般。"
         if kind == "leave":
             return 42, "保留金币直接离开。"
-    if kind in {"continue", "leave", "fight"} and event_name:
+    if kind in {"continue", "fight"} and event_name:
         if kind == "continue":
             return 80, "继续推进事件。"
         if kind == "fight":
@@ -712,6 +784,8 @@ def _event(event_name, kind, obj, ratio, gold, plan, relics):
             return (84 if ratio < 0.55 else 45), "回复 25% 生命但吃苦恼诅咒，仅在低血线或有御守时优先。"
         if kind == "madness":
             return (64 if ratio >= 0.65 else 30), "承伤换两张疯狂，依赖过牌与费用配合。"
+    if event_name == "SpireHeart":
+        return 90, "继续推进尖塔心脏过场。"
     return None
 
 
@@ -739,7 +813,9 @@ def _evaluate(scene, kind, obj, data, ratio, gold, plan, relics):
         act = int(data.get("act") or 1)
         floor = int(data.get("floor") or 0)
         if kind == "recall":
-            if goal == "heart" and "ruby" not in keys:
+            if act >= 4 or "ruby" in keys:
+                return 10, "已拥有红钥匙或进入终幕，无需再冥想。"
+            if goal == "heart":
                 if act >= 3 and floor >= 45:
                     return 99, "心脏路线最后阶段必须冥想取得红钥匙。"
                 if act >= 3:
@@ -750,17 +826,27 @@ def _evaluate(scene, kind, obj, data, ratio, gold, plan, relics):
             choice = plan.best_target("upgrade")
             if choice:
                 return 73, f"可优先升级「{choice.name}」。{choice.reason}"
+        rest_threshold = 0.68 if act >= 4 else 0.55
         return {
             "rest": (
-                96 if ratio < 0.55 else 40,
-                "当前生命偏低，优先恢复。" if ratio < 0.55 else "当前生命尚可。",
+                96 if ratio < rest_threshold else 40,
+                (
+                    "终幕高伤战前生命偏低，优先恢复。"
+                    if act >= 4 and ratio < rest_threshold
+                    else "当前生命偏低，优先恢复。"
+                    if ratio < rest_threshold
+                    else "当前生命尚可。"
+                ),
             ),
             "lift": (76, "增加永久力量。"),
             "dig": (67, "遗物效果随机。"),
             "toke": (65, "精简牌组。"),
         }.get(kind)
     if scene == "shop":
+        act = int(data.get("act") or 1)
         if kind == "leave":
+            if act >= 4:
+                return 12, "第四章为最终商店，尽量花完金币转化为战力。"
             return 43, "保留金币，等待后续商店。"
         if kind == "purge":
             choice = plan.best_target("remove")
@@ -780,7 +866,10 @@ def _evaluate(scene, kind, obj, data, ratio, gold, plan, relics):
                 return base + 12, text
             return SHOP_POTIONS.get(rid)
     if scene == "event":
-        return _event(data.get("event"), kind, obj, ratio, gold, plan, relics)
+        res = _event(data.get("event"), kind, obj, ratio, gold, plan, relics)
+        if res is None and kind == "leave" and len(data.get("options", ())) == 1:
+            return 80, "事件已结束，离开当前房间。"
+        return res
     if scene in GRID_SCENES and kind == "target":
         return plan.target(scene, obj)
     return None
@@ -851,7 +940,18 @@ def _decide(data, strategy):
             note += "金币充足，途经商店更有利。"
         note += "问号内容未知。"
         if "WingedGreaves" in relics:
-            note += "仅比较常规连线，未计算飞行跳线。"
+            wing_cnt = next(
+                (
+                    r.get("counter", 0)
+                    for r in _items(data, "relics", 128)
+                    if r.get("id") == "WingedGreaves"
+                ),
+                0,
+            )
+            if type(wing_cnt) is int and wing_cnt > 0:
+                note += f"已计入羽翼之靴剩余 {wing_cnt} 次飞行跳线。"
+            else:
+                note += "羽翼之靴飞行次数已用尽，仅比较常规连线。"
     else:
         note = NOTES[scene]
         for i, obj in enumerate(_items(data, "options", 150)):
@@ -925,7 +1025,21 @@ def _decide(data, strategy):
     elif partial:
         note = "缺少可评估的选项。" + note
     elif scene in {"remove", "transform"} and any(o.enabled for o in options):
-        note = "可选牌均建议保留，若允许可取消。" + note
+        if data.get("can_cancel") is False:
+            # Forced remove/transform with no cancel button: pick the least painful enabled card.
+            enabled_indices = [i for i, o in enumerate(options) if o.enabled]
+            def _forced_key(i):
+                c = data["options"][i]
+                cid = str(c.get("id", ""))
+                ctype = str(c.get("type", ""))
+                up = int(c.get("upgrades", 0))
+                is_basic = cid.startswith(("Strike_", "Defend_"))
+                tier = 0 if ctype == "CURSE" else (1 if is_basic else (2 if ctype == "ATTACK" else 3))
+                return (tier, up, i)
+            pick = min(enabled_indices, key=_forced_key)
+            note = "强制选择且无法取消，已选损失最小项。" + note
+        else:
+            note = "可选牌均建议保留，若允许可取消。" + note
     return Advice(
         scene, tuple(options), pick, note, strategy, plan.summary(), partial, tied
     )

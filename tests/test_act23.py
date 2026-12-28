@@ -35,19 +35,19 @@ def _combat(act, hand, enemies, *, energy=3, hp=60, max_hp=80, block=0, powers=N
     }
 
 
-def test_capabilities_manifest_and_act4_refusal():
+def test_capabilities_manifest_and_act5_refusal():
     manifest = capability_manifest()
-    assert manifest["acts"] == [1, 2, 3]
-    assert SUPPORTED_ACTS == frozenset({1, 2, 3})
-    assert len(ENEMIES) == 62
+    assert manifest["acts"] == [1, 2, 3, 4]
+    assert SUPPORTED_ACTS == frozenset({1, 2, 3, 4})
+    assert len(ENEMIES) == 65
 
-    act4 = _combat(
-        4,
+    act5 = _combat(
+        5,
         [{"id": "Strike_R", "upgrades": 0, "cost": 1}],
         [{"id": "Cultist", "name": "邪教徒", "hp": 20, "block": 0, "intent": "BUFF", "damage": 0, "hits": 0, "powers": {}}],
     )
-    with pytest.raises(Unsupported, match="第 1～3 章"):
-        parse_state(act4)
+    with pytest.raises(Unsupported, match="第 1～4 章"):
+        parse_state(act5)
 
 
 def test_act2_byrd_flight_grounding_and_example():

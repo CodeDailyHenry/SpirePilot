@@ -6,7 +6,7 @@ from typing import Callable, Iterator
 
 from .effects import Resolution, choices
 from .model import State
-from .potions import ELITES_AND_BOSSES, POTIONS
+from .potions import ELITES_AND_BOSSES, POTIONS, is_boss
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +144,12 @@ def legal(
                 continue
             if card.id == "SignatureMove" and attack_count != 1:
                 continue
-            if card.rule.get("target") == "one":
+            if card.rule.get("secret_fetch") and state.draw_count == 0:
+                continue
+            single_target = card.rule.get("target") == "one" and not (
+                card.rule.get("target_all_upgraded") and card.level
+            )
+            if single_target:
                 for target in targets:
                     yield Action(card.slot, target)
             else:
@@ -155,8 +160,12 @@ def legal(
                 else:
                     yield Action(card.slot)
     if allow_potions:
+        boss_fight = is_boss(state.enemies)
+        surrounded = "Surrounded" in buffs
         for potion in state.potions:
             if not potion.usable or potion.id not in POTIONS:
+                continue
+            if potion.id == "SmokeBomb" and (boss_fight or surrounded):
                 continue
             rule = POTIONS[potion.id]
             slot = potion.slot + 1
@@ -191,7 +200,9 @@ def apply(state: State, action: Action) -> Step:
     target = ""
     if index is not None:
         target = f"{action.target} 号 {state.enemies[index].name}"
-    elif card.rule.get("target") == "all":
+    elif card.rule.get("target") == "all" or (
+        card.rule.get("target_all_upgraded") and card.level
+    ):
         target = "全体敌人"
     slots = choices(card, state.hand)
     choice = action.choice or (slots[0] if slots else None)
@@ -287,6 +298,10 @@ def _long_term_setup(state: State, turn: Resolution, incoming: int, damage: int)
             continue
         if key == "Demon Form":
             setup += delta * 85
+        elif key == "Ritual":
+            setup += delta * (145 if long_fight else 65)
+        elif key == "DuplicationPower":
+            setup += delta * 60
         elif key == "Corruption":
             setup += 140
         elif key == "Barricade":
@@ -413,6 +428,16 @@ def _long_term_setup(state: State, turn: Resolution, incoming: int, damage: int)
             setup += delta * 26
         elif key == "EnergyDownPower":
             setup -= delta * (65 if long_fight else 40)
+        # Colorless long-term powers
+        elif key == "Sadistic":
+            setup += delta * (14 if long_fight else 9)
+        elif key == "Magnetism":
+            setup += delta * (48 if long_fight else 26)
+        elif key == "Mayhem":
+            setup += delta * (62 if long_fight else 36)
+
+    if turn.panache_damage > state.panache_damage:
+        setup += (turn.panache_damage - state.panache_damage) * (8 if long_fight else 5)
 
     if turn.stance == "Calm":
         setup += 28
@@ -433,6 +458,25 @@ def finish(state: State) -> Outcome:
     """Project ending now, including self-costs, recovery and visible end effects."""
     turn = Resolution(state)
     immediate = not turn.living()
+    if turn.escaped:
+        return Outcome(
+            False,
+            False,
+            False,
+            0,
+            state.initial_enemy_hp,
+            0,
+            turn.block,
+            max(0, state.initial_hp - turn.hp),
+            state.energy,
+            (),
+            False,
+            0,
+            max(0, turn.hp - state.initial_hp),
+            turn.max_hp_gain,
+            False,
+            turn.potion_cost,
+        )
     incoming = turn.end_turn()
     surviving = [e for e in turn.enemies if e.hp]
     damage = max(0, incoming - turn.block)

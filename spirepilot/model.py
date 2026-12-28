@@ -192,6 +192,9 @@ RELICS = {
     "Melange",
     "TeardropLocket",
     "VioletLotus",
+    # Remaining vanilla relics (verified via desktop-1.0.jar; Runic Dome excluded by design)
+    "PrismaticShard",
+    "Red Circlet",
 }
 ENEMIES = {
     # Act I (Exordium: 25)
@@ -259,6 +262,10 @@ ENEMIES = {
     "TimeEater",
     "Transient",
     "WrithingMass",
+    # Act IV (The Ending: 3, verified via desktop-1.0.jar)
+    "CorruptHeart",
+    "SpireShield",
+    "SpireSpear",
 }
 # Vanilla Acts I-III enemies whose legitimate non-attacking intent uses Intent.UNKNOWN.
 UNKNOWN_INTENT_ENEMIES = {
@@ -307,6 +314,7 @@ PLAYER_EXTRA_POWERS = {
     "Blur",
     "Double Damage",
     "FreeAttackPower",
+    "Ritual",
     # Acts II-III player powers (verified via desktop-1.0.jar)
     "Hex",
     "Confusion",
@@ -423,6 +431,10 @@ ENEMY_POWERS = {
     # Watcher enemy powers (verified via desktop-1.0.jar)
     "BlockReturnPower",
     "PathToVictoryPower",
+    # Act IV (The Ending) enemy powers (verified via desktop-1.0.jar)
+    "Invincible",
+    "BeatOfDeath",
+    "BackAttack",
 }
 ORB_KINDS = {"Lightning", "Frost", "Dark", "Plasma"}
 STANCES = {"Neutral", "Calm", "Wrath", "Divinity"}
@@ -545,6 +557,9 @@ class Enemy:
     lockon: int = 0
     block_return: int = 0
     mark: int = 0
+    invincible: int | None = None
+    beat_of_death: int = 0
+    back_attack: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -600,6 +615,9 @@ class State:
     last_card_type: str = ""
     vaulted: bool = False
     turn_ended: bool = False
+    escaped: bool = False
+    panache_damage: int = 0
+    the_bombs: tuple[tuple[int, int], ...] = ()
 
     def has_relic(self, rid: str) -> bool:
         return any(name == rid for name, _ in self.relics)
@@ -612,11 +630,20 @@ class State:
 
 
 def intent_damage(
-    base, weak, vulnerable, odd_mushroom=False, paper_crane=False, wrath=False
+    base,
+    weak,
+    vulnerable,
+    odd_mushroom=False,
+    paper_crane=False,
+    wrath=False,
+    back_attack=False,
 ):
     weak_num = 12 if (weak and paper_crane) else (15 if weak else 20)
     vuln_num = 5 if (vulnerable and odd_mushroom) else (6 if vulnerable else 4)
     stance_num = 2 if wrath else 1
+    if back_attack:
+        # Matches AbstractMonster.calculateDamage: tmp = (float)((int)(tmp * 1.5f)).
+        return max(0, base) * stance_num * weak_num * vuln_num * 3 // 160
     return max(0, base) * stance_num * weak_num * vuln_num // 80
 
 
@@ -650,7 +677,7 @@ def _number(obj, key, low=0, high=9999):
 
 def _text(obj, key):
     value = obj[key]
-    if not isinstance(value, str) or not 0 < len(value) <= 128:
+    if not isinstance(value, str) or not 0 < len(value) <= 512:
         raise Unsupported(f"文本异常 · {key}")
     return value
 
@@ -664,16 +691,28 @@ def _items(obj, key, limit):
     return values
 
 
-def _powers(obj, allowed):
+def _is_the_bomb_power(key: str) -> bool:
+    return key == "TheBomb" or (key.startswith("TheBomb") and key[7:].isdigit())
+
+
+def _powers(obj, allowed, *, allow_bomb_suffix=False):
     values = obj["powers"]
     if not isinstance(values, dict):
         raise Unsupported("状态列表异常")
     for key in values:
-        if key not in allowed:
+        if key not in allowed and not (allow_bomb_suffix and _is_the_bomb_power(key)):
             raise Unsupported(f"暂未支持状态 · {key}")
         low = (
             -999
-            if key in {"Strength", "Dexterity", "DexLoss", "Wraith Form v2", "Focus"}
+            if key
+            in {
+                "Strength",
+                "Dexterity",
+                "DexLoss",
+                "Wraith Form v2",
+                "Focus",
+                "Shackled",
+            }
             else 0
         )
         if key in {
@@ -685,11 +724,14 @@ def _powers(obj, allowed):
             "Confusion",
             "Minion",
             "Painful Stabs",
+            "Stasis",
+            "Malleable",
             "Unawakened",
             "Life Link",
             "Shifting",
             "Compulsive",
             "Surrounded",
+            "BackAttack",
             "EndTurnDeath",
             "Electro",
             "Conserve",
@@ -723,21 +765,29 @@ def _enemy(obj, vulnerable, odd_mushroom=False, paper_crane=False, wrath=False):
     # Preserve the displayed value exactly. Inverting rounded Weak damage may
     # yield two possibilities, so flag subsequent changes to that intent.
     weak = powers.get("Weakened", 0)
+    back_attack = "BackAttack" in powers
     weak_num = 12 if (weak and paper_crane) else (15 if weak else 20)
     vuln_num = 5 if (vulnerable and odd_mushroom) else (6 if vulnerable else 4)
     stance_num = 2 if wrath else 1
-    mult = stance_num * weak_num * vuln_num
-    base = (damage * 80 + mult - 1) // mult
+    denom = 160 if back_attack else 80
+    mult = stance_num * weak_num * vuln_num * (3 if back_attack else 1)
+    base = (damage * denom + mult - 1) // mult
     ambiguous = (
-        intent_damage(base, weak, vulnerable, odd_mushroom, paper_crane, wrath)
+        intent_damage(
+            base, weak, vulnerable, odd_mushroom, paper_crane, wrath, back_attack
+        )
         != damage
-        or intent_damage(base + 1, weak, vulnerable, odd_mushroom, paper_crane, wrath)
+        or intent_damage(
+            base + 1, weak, vulnerable, odd_mushroom, paper_crane, wrath, back_attack
+        )
         == damage
     )
     if "attack_base" in obj:
         base = _number(obj, "attack_base")
         if (
-            intent_damage(base, weak, vulnerable, odd_mushroom, paper_crane, wrath)
+            intent_damage(
+                base, weak, vulnerable, odd_mushroom, paper_crane, wrath, back_attack
+            )
             != damage
         ):
             raise Unsupported("攻击基础值与面板不符")
@@ -789,6 +839,9 @@ def _enemy(obj, vulnerable, odd_mushroom=False, paper_crane=False, wrath=False):
         powers.get("Lockon", 0),
         powers.get("BlockReturnPower", 0),
         powers.get("PathToVictoryPower", 0),
+        powers["Invincible"] if "Invincible" in powers else None,
+        powers.get("BeatOfDeath", 0),
+        back_attack,
     )
 
 
@@ -815,13 +868,32 @@ def _parse(obj):
         base_powers
         | PLAYER_EXTRA_POWERS
         | {cid for cid, rule in CARDS.items() if "buff" in rule},
+        allow_bomb_suffix=True,
     )
     buffs = {}
+    fallback_bombs = []
     for key, amount in powers.items():
         if key not in base_powers:
+            if _is_the_bomb_power(key):
+                if amount > 0:
+                    fallback_bombs.append((amount, 40))
+                continue
             if not amount:
                 raise Unsupported(f"状态层数异常 · {key}")
             buffs[key] = amount if key == "Wraith Form v2" else max(1, amount)
+    panache_damage = (
+        _number(player, "panache_damage", 0, 9999)
+        if "panache_damage" in player
+        else (10 if "Panache" in buffs else 0)
+    )
+    the_bombs = []
+    if "the_bombs" in player:
+        for b in _items(player, "the_bombs", 20):
+            the_bombs.append(
+                (_number(b, "turns", 1, 99), _number(b, "damage", 1, 9999))
+            )
+    else:
+        the_bombs = fallback_bombs
     if "Combust" in powers:
         total = powers["Combust"]
         # Each active copy deals 5 or 7. Never assume one life for a stack.
@@ -901,9 +973,9 @@ def _parse(obj):
     potions = []
     if "potions" in obj:
         for item in _items(obj, "potions", 10):
-            pid = _text(item, "id")
-            if pid == "Potion Slot":
+            if item.get("id") in (None, "", "Potion Slot"):
                 continue
+            pid = _text(item, "id")
             slot = _number(item, "slot", 0, 9)
             name = _text(item, "name") if "name" in item else pid
             potency = _number(item, "potency", -99, 9999)
@@ -946,9 +1018,10 @@ def _parse(obj):
     orbs = []
     if "orbs" in obj:
         for orb_item in _items(obj, "orbs", 10):
-            oid = _text(orb_item, "id")
-            if oid == "Empty":
+            raw_oid = orb_item.get("id")
+            if raw_oid in (None, "", "Empty"):
                 continue
+            oid = _text(orb_item, "id")
             if oid not in ORB_KINDS:
                 raise Unsupported(f"暂未支持充能球 · {oid}")
             orbs.append(
@@ -1022,6 +1095,8 @@ def _parse(obj):
         stance=stance,
         mantra_gained=mantra_gained,
         last_card_type=last_card_type,
+        panache_damage=panache_damage,
+        the_bombs=tuple(the_bombs),
     )
 
 

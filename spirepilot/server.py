@@ -107,7 +107,7 @@ class DecisionTCPServer(socketserver.ThreadingTCPServer):
         with self.clients_lock:
             current = list(self.handlers)
         for handler in current:
-            handler.apply_strategy(strategy)
+            handler.apply_strategy(strategy, notify_server=False)
 
     def start_background(self):
         self._thread = threading.Thread(
@@ -149,7 +149,7 @@ class _BridgeHandler(socketserver.BaseRequestHandler):
         with self.send_lock:
             self.request.sendall(frame)
 
-    def apply_strategy(self, strategy: Strategy):
+    def apply_strategy(self, strategy: Strategy, *, notify_server: bool = True):
         with self.conn.lock:
             self.conn.cancel_active()
             self.conn.strategy = strategy
@@ -166,6 +166,15 @@ class _BridgeHandler(socketserver.BaseRequestHandler):
             )
         except OSError:
             return
+        if notify_server:
+            self.server.emit(
+                {
+                    "type": "strategy",
+                    "mode": strategy.mode,
+                    "focus": strategy.focus,
+                    "strategy_rev": rev,
+                }
+            )
 
     def handle(self):
         try:
@@ -322,7 +331,8 @@ class _BridgeHandler(socketserver.BaseRequestHandler):
         req_rev = msg.get("strategy_rev")
 
         with self.conn.lock:
-            if run and self.conn.run and run != self.conn.run:
+            run_changed = bool(run and self.conn.run and run != self.conn.run)
+            if run_changed:
                 self.conn.strategy = Strategy()
                 self.conn.strategy_rev += 1
             if run:
@@ -333,6 +343,8 @@ class _BridgeHandler(socketserver.BaseRequestHandler):
                         "type": "decision_stale",
                         "decision_id": decision_id,
                         "strategy_rev": self.conn.strategy_rev,
+                        "mode": self.conn.strategy.mode,
+                        "focus": self.conn.strategy.focus,
                     }
                 )
                 return

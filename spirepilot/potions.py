@@ -1,6 +1,24 @@
-"""Acts I-III Ironclad combat potion rules and retention (opportunity) costs."""
+"""Acts I-IV combat potion rules and retention (opportunity) costs."""
 
 from dataclasses import dataclass
+
+BOSSES = {
+    # Act I
+    "SlimeBoss",
+    "TheGuardian",
+    "Hexaghost",
+    # Act II
+    "BronzeAutomaton",
+    "Champ",
+    "TheCollector",
+    # Act III
+    "AwakenedOne",
+    "Donu",
+    "Deca",
+    "TimeEater",
+    # Act IV
+    "CorruptHeart",
+}
 
 ELITES_AND_BOSSES = {
     # Act I
@@ -25,6 +43,10 @@ ELITES_AND_BOSSES = {
     "Donu",
     "Deca",
     "TimeEater",
+    # Act IV (The Ending)
+    "SpireShield",
+    "SpireSpear",
+    "CorruptHeart",
 }
 
 
@@ -76,13 +98,32 @@ POTIONS = {
     "BottledMiracle": PotionRule("瓶装奇迹", "self", "miracle", 450, 340),
     "StancePotion": PotionRule("姿态药水", "self", "stance_choose", 480, 360),
     "Ambrosia": PotionRule("仙馔密酒", "self", "divinity", 580, 320),
+    # Remaining active vanilla potions (41/41 active; FairyPotion is passive on lethal)
+    "CultistPotion": PotionRule("邪教徒药水", "self", "ritual", 560, 290),
+    "DuplicationPotion": PotionRule("复制药水", "self", "duplication", 500, 330),
+    "DistilledChaos": PotionRule("精炼混沌", "self", "distilled_chaos", 470, 350),
+    "ElixirPotion": PotionRule("万灵药水", "self", "elixir", 460, 370),
+    "EntropicBrew": PotionRule("混沌药水", "self", "entropic", 540, 420),
+    "LiquidMemories": PotionRule("液态记忆", "self", "liquid_memories", 490, 340),
+    "SmokeBomb": PotionRule("烟雾弹", "self", "smoke_bomb", 2500, 2500),
 }
+
+
+def is_boss(enemies) -> bool:
+    return any(e.id in BOSSES for e in enemies)
 
 
 def is_elite_or_boss(enemies) -> bool:
     return any(e.id in ELITES_AND_BOSSES for e in enemies)
 
 
+def is_final_boss(enemies) -> bool:
+    return any(e.id == "CorruptHeart" for e in enemies)
+
+
 def retention_cost(potion_id: str, enemies) -> int:
     rule = POTIONS[potion_id]
+    if is_final_boss(enemies):
+        # Final encounter of the run: potions have no future value beyond this fight.
+        return 60
     return rule.cost_boss if is_elite_or_boss(enemies) else rule.cost_normal

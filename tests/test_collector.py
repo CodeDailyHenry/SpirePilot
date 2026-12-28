@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from spirepilot.colorless import RULES as COLORLESS_RULES
 from spirepilot.combat import search
 from spirepilot.defect import RULES as DEFECT_RULES
 from spirepilot.ironclad import RULES
@@ -293,23 +294,40 @@ def test_selection_ids_match_installed_watcher_and_temp_cards():
     assert len(temp_ids) == 9
     assert temp_ids <= set(CARDS)
 
-    colorless_classes = [
-        f"com.megacrit.cardcrawl.cards.colorless.{cls}"
-        for cls in ("Bite", "Apparition", "RitualDagger", "JAX", "Madness")
-    ]
+
+def test_selection_ids_match_installed_colorless_cards():
+    """Verify all 39 colorless cards against desktop-1.0.jar."""
+    javap = Path(os.environ.get("JAVA_HOME", "")) / "bin/javap.exe"
+    game = (
+        Path(os.environ.get("STEAMAPPS", "D:/steam/steamapps"))
+        / "common/SlayTheSpire/desktop-1.0.jar"
+    )
+    if not (javap.is_file() and game.is_file()):
+        pytest.skip("Needs the Steam game and JDK javap to check card IDs")
+    with zipfile.ZipFile(game) as jar:
+        colorless_classes = [
+            name[:-6].replace("/", ".")
+            for name in jar.namelist()
+            if name.startswith("com/megacrit/cardcrawl/cards/colorless/")
+            and name.endswith(".class")
+            and "$" not in name
+        ]
     out_c = subprocess.check_output(
         [javap, "-constants", "-classpath", game, *colorless_classes], timeout=30
     )
-    event_colorless_ids = {
+    colorless_ids = {
         cid.decode("ascii")
         for cid in re.findall(rb'String ID = "([^"]+)";', out_c)
     }
-    assert event_colorless_ids == {"Bite", "Ghostly", "RitualDagger", "J.A.X.", "Madness"}
-    assert event_colorless_ids <= set(CARDS)
+    assert len(colorless_ids) == len(colorless_classes) == 39
+    assert colorless_ids == set(COLORLESS_RULES)
+    assert colorless_ids == {
+        cid for cid, rule in CARDS.items() if rule.get("color") == "colorless"
+    }
 
 
-def test_act1_to_act3_constants_match_installed_game_jar():
-    """Verify all Acts I-III monster/relic/potion/status/curse/event IDs against desktop-1.0.jar."""
+def test_act1_to_act4_constants_match_installed_game_jar():
+    """Verify all Acts I-IV monster/relic/potion/status/curse/event IDs against desktop-1.0.jar."""
     javap = Path(os.environ.get("JAVA_HOME", "")) / "bin/javap.exe"
     game = (
         Path(os.environ.get("STEAMAPPS", "D:/steam/steamapps"))
@@ -341,18 +359,24 @@ def test_act1_to_act3_constants_match_installed_game_jar():
         extract_ids(names, "com/megacrit/cardcrawl/monsters/exordium/")
         | extract_ids(names, "com/megacrit/cardcrawl/monsters/city/")
         | extract_ids(names, "com/megacrit/cardcrawl/monsters/beyond/")
+        | extract_ids(names, "com/megacrit/cardcrawl/monsters/ending/")
     )
     # Exclude non-encounter internal helper/error classes in exordium package.
     assert ENEMIES == monsters - {"Apology Slime", "HexaghostBody", "HexaghostOrb"}
 
     relics = extract_ids(names, "com/megacrit/cardcrawl/relics/")
-    assert RELICS <= relics
+    deprecated_relics = {
+        "Test 1", "Test 3", "Test 4", "Test 5", "Test 6",
+        "Dodecahedron", "Yin", "Dark Core", "Derp Rock",
+    }
+    assert RELICS == relics - deprecated_relics - {"Runic Dome"}
     assert set(SHOP_RELICS) <= relics
+    assert len(SHOP_RELICS) == 127
     assert set(BOSS_RELICS) <= relics
 
-    potions = extract_ids(names, "com/megacrit/cardcrawl/potions/")
-    assert set(SHOP_POTIONS) <= potions
-    assert set(POTIONS) <= potions
+    potions = extract_ids(names, "com/megacrit/cardcrawl/potions/") - {"Potion Slot"}
+    assert set(SHOP_POTIONS) == potions
+    assert set(POTIONS) == potions - {"FairyPotion"}
 
     statuses = extract_ids(names, "com/megacrit/cardcrawl/cards/status/")
     curses = extract_ids(names, "com/megacrit/cardcrawl/cards/curses/")

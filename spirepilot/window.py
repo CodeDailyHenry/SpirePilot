@@ -49,6 +49,7 @@ SCENES = [
     ("静默猎手  ·  毒系催化剂斩杀", "silent_poison.json"),
     ("故障机器人  ·  黑暗球双重释放", "defect_orbs.json"),
     ("观者  ·  平静转愤怒连招", "watcher_stance.json"),
+    ("第四章心脏  ·  黑暗镣铐压制连击", "act4_heart.json"),
 ]
 
 
@@ -397,6 +398,17 @@ class Window(QWidget):
                         self.history.log_action(**rec)
                     except (sqlite3.Error, UnicodeError, TypeError):
                         self.error = "操作记录写入失败"
+            elif etype == "strategy" and self.active_source == "v2":
+                try:
+                    synced = Strategy(event.get("mode", "auto"), event.get("focus"))
+                except ValueError:
+                    synced = None
+                if synced is not None and synced != self.strategies[0]:
+                    self.strategies[0] = synced
+                    self.strategy_rev += 1
+                    if self.mode == 0:
+                        self.show_strategy()
+                        changed = True
             elif etype == "decision" and self.active_source == "v2":
                 state = event.get("state")
                 decision = event.get("decision")

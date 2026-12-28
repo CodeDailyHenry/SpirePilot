@@ -6,6 +6,7 @@ import com.megacrit.cardcrawl.cards.AbstractCard;
 import com.megacrit.cardcrawl.characters.AbstractPlayer;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.events.AbstractEvent;
+import com.megacrit.cardcrawl.events.AbstractImageEvent;
 import com.megacrit.cardcrawl.events.GenericEventDialog;
 import com.megacrit.cardcrawl.events.RoomEventDialog;
 import com.megacrit.cardcrawl.events.beyond.Falling;
@@ -95,8 +96,17 @@ final class Choices {
     private static final Set<RewardItem> HANDLED_CARD_REWARDS =
             Collections.newSetFromMap(new IdentityHashMap<>());
     private static int handledFloor = -1;
+    private static int shopVisitedFloor = -1;
 
     private Choices() {}
+
+    static void markShopVisited() {
+        shopVisitedFloor = AbstractDungeon.floorNum;
+    }
+
+    static boolean isShopVisited() {
+        return shopVisitedFloor == AbstractDungeon.floorNum;
+    }
 
     static void markCardRewardHandled(RewardItem item) {
         if (item == null) return;
@@ -192,7 +202,10 @@ final class Choices {
         self.addProperty("gold", player.gold);
         result.add("player", self);
         JsonArray deck = new JsonArray();
-        for (AbstractCard c : player.masterDeck.group) deck.add(card(c));
+        for (AbstractCard c : player.masterDeck.group) {
+            if (c == null || c.cardID == null || c.cardID.isEmpty()) continue;
+            deck.add(card(c));
+        }
         result.add("deck", deck);
         if (AbstractDungeon.bossKey != null && !AbstractDungeon.bossKey.isEmpty()) {
             result.addProperty("boss", AbstractDungeon.bossKey);
@@ -200,11 +213,14 @@ final class Choices {
         JsonArray potions = new JsonArray();
         for (int i = 0; i < player.potions.size(); i++) {
             AbstractPotion p = player.potions.get(i);
-            if (p == null || p instanceof PotionSlot) continue;
+            if (p == null || p instanceof PotionSlot
+                    || p.ID == null || p.ID.isEmpty() || "Potion Slot".equals(p.ID)) {
+                continue;
+            }
             JsonObject pItem = new JsonObject();
             pItem.addProperty("slot", i);
             pItem.addProperty("id", p.ID);
-            pItem.addProperty("name", p.name);
+            pItem.addProperty("name", (p.name != null && !p.name.isEmpty()) ? p.name : p.ID);
             potions.add(pItem);
         }
         result.add("potions", potions);
@@ -214,8 +230,8 @@ final class Choices {
     private static JsonObject card(AbstractCard c) {
         JsonObject item = new JsonObject();
         item.addProperty("id", c.cardID);
-        item.addProperty("type", c.type.name());
-        item.addProperty("name", c.name);
+        item.addProperty("type", c.type != null ? c.type.name() : "SKILL");
+        item.addProperty("name", (c.name != null && !c.name.isEmpty()) ? c.name : c.cardID);
         item.addProperty("upgrades", c.timesUpgraded);
         item.addProperty("can_upgrade", c.canUpgrade());
         return item;
@@ -229,8 +245,11 @@ final class Choices {
 
     private static JsonObject option(String kind, String label, boolean enabled) {
         JsonObject item = new JsonObject();
-        item.addProperty("kind", kind);
-        item.addProperty("label", clean(label));
+        String safeKind = (kind != null && !kind.isEmpty()) ? kind : "unknown";
+        String cleaned = clean(label);
+        if (cleaned.isEmpty()) cleaned = safeKind;
+        item.addProperty("kind", safeKind);
+        item.addProperty("label", cleaned);
         item.addProperty("enabled", enabled);
         return item;
     }
@@ -322,7 +341,7 @@ final class Choices {
 
     private static JsonObject proceedOnly(boolean shopRoom) {
         JsonArray options = new JsonArray();
-        if (shopRoom) {
+        if (shopRoom && !isShopVisited()) {
             options.add(option("open_shop", "打开商店", true));
         }
         if (isProceedVisible()) {
@@ -362,9 +381,20 @@ final class Choices {
             return scene("neow", options);
         }
 
-        if (event.imageEventText == null || !GenericEventDialog.waitForInput
-                || !(boolean) read(GenericEventDialog.class, null, "show")) return null;
-        List<LargeDialogOptionButton> buttons = event.imageEventText.optionList;
+        List<LargeDialogOptionButton> buttons;
+        if (!(event instanceof AbstractImageEvent)) {
+            if (!RoomEventDialog.waitForInput || event.roomEventText == null
+                    || !(boolean) read(RoomEventDialog.class, event.roomEventText, "show")) {
+                return null;
+            }
+            buttons = RoomEventDialog.optionList;
+        } else {
+            if (event.imageEventText == null || !GenericEventDialog.waitForInput
+                    || !(boolean) read(GenericEventDialog.class, null, "show")) {
+                return null;
+            }
+            buttons = event.imageEventText.optionList;
+        }
         if (buttons == null || buttons.isEmpty()) return null;
         if (buttons.size() == 1) {
             LargeDialogOptionButton b = buttons.get(0);
@@ -617,9 +647,14 @@ final class Choices {
         boolean initial = !AbstractDungeon.firstRoomChosen;
         int start = initial ? 0 : current.y + 1;
         if (rows == null || start < 0) return null;
-        if (start >= rows.size()) {
-            // Top campfire row (y == 14): next step on map is clicking the Act Boss icon.
-            if (!initial && current != null && current.y == rows.size() - 1) {
+        // Act IV (TheEnding) map has 5 rows where rows 0..2 are Rest -> Shop -> Elite (Shield & Spear),
+        // row 3 is MonsterRoomBoss (Corrupt Heart), and row 4 is TrueVictoryRoom.
+        int playableRows = "TheEnding".equals(AbstractDungeon.id)
+                ? Math.min(3, rows.size())
+                : rows.size();
+        if (start >= playableRows) {
+            // Top playable row (y == 14 in Acts I-III, y == 2 in Act IV): next step is the Act Boss icon.
+            if (!initial && current != null && current.y == playableRows - 1) {
                 JsonArray options = new JsonArray();
                 options.add(option("enter_boss", "挑战本层首领", true));
                 return scene("proceed", options);
@@ -627,18 +662,29 @@ final class Choices {
             return null;
         }
         JsonArray starts = new JsonArray();
+        JsonArray flightStarts = new JsonArray();
+        boolean canFly = !initial && AbstractDungeon.player != null
+                && AbstractDungeon.player.hasRelic("WingedGreaves")
+                && AbstractDungeon.player.getRelic("WingedGreaves").counter > 0;
         JsonArray nodes = new JsonArray();
-        for (int y = start; y < rows.size(); y++) {
+        for (int y = start; y < playableRows; y++) {
             for (MapRoomNode node : rows.get(y)) {
                 if (node.room == null || !node.hasEdges()) continue;
-                if (y == start && (initial || current.isConnectedTo(node))) starts.add(node.x);
+                if (y == start) {
+                    if (initial || current.isConnectedTo(node)) {
+                        starts.add(node.x);
+                    } else if (canFly) {
+                        starts.add(node.x);
+                        flightStarts.add(node.x);
+                    }
+                }
                 JsonObject item = new JsonObject();
                 item.addProperty("x", node.x);
                 item.addProperty("y", node.y);
                 item.addProperty("kind", roomType(node));
                 JsonArray next = new JsonArray();
                 for (MapEdge edge : node.getEdges()) {
-                    if (y == rows.size() - 1) continue; // terminal boss edge
+                    if (y == playableRows - 1) continue; // terminal boss edge
                     if (edge.dstY != y + 1) return null;
                     next.add(edge.dstX);
                 }
@@ -650,6 +696,9 @@ final class Choices {
         JsonObject result = new JsonObject();
         result.addProperty("scene", "map");
         result.add("starts", starts);
+        if (flightStarts.size() > 0) {
+            result.add("flight_starts", flightStarts);
+        }
         result.add("nodes", nodes);
         return result;
     }
@@ -657,10 +706,16 @@ final class Choices {
     private static JsonObject reward() throws ReflectiveOperationException {
         CardRewardScreen screen = AbstractDungeon.cardRewardScreen;
         if (screen == null || screen.rewardGroup == null || screen.rewardGroup.isEmpty()
-                || screen.rItem == null || screen.hasTakenAll || screen.discoveryCard != null) return null;
+                || screen.hasTakenAll || screen.discoveryCard != null) return null;
+        if ((boolean) read(CardRewardScreen.class, screen, "discovery")
+                || (boolean) read(CardRewardScreen.class, screen, "codex")
+                || (boolean) read(CardRewardScreen.class, screen, "chooseOne")) {
+            return null;
+        }
         JsonArray options = new JsonArray();
         for (AbstractCard c : screen.rewardGroup) {
-            JsonObject item = option("card", c.name, true);
+            if (c == null || c.cardID == null || c.cardID.isEmpty()) continue;
+            JsonObject item = option("card", (c.name != null && !c.name.isEmpty()) ? c.name : c.cardID, true);
             item.addProperty("id", c.cardID);
             item.addProperty("upgrades", c.timesUpgraded);
             options.add(item);
@@ -674,22 +729,31 @@ final class Choices {
         return scene("card_reward", options);
     }
 
-    private static JsonObject grid() {
+    private static JsonObject grid() throws ReflectiveOperationException {
         GridCardSelectScreen screen = AbstractDungeon.gridSelectScreen;
         if (screen == null || screen.targetGroup == null || screen.confirmScreenUp
-                || screen.isJustForConfirming || !screen.selectedCards.isEmpty()) return null;
+                || screen.isJustForConfirming) return null;
+        int numCards = Math.max(1, (int) read(GridCardSelectScreen.class, screen, "numCards"));
+        if (screen.selectedCards.size() >= numCards) return null;
         String type = screen.forUpgrade ? "upgrade" : screen.forPurge ? "remove"
                 : screen.forTransform ? "transform" : null;
         if (type == null) return null;
         JsonArray items = new JsonArray();
         for (AbstractCard c : screen.targetGroup.group) {
+            if (c == null || c.cardID == null || c.cardID.isEmpty()) continue;
+            if (screen.selectedCards.contains(c)) continue;
             JsonObject item = card(c);
             item.addProperty("kind", "target");
-            item.addProperty("label", c.name);
+            item.addProperty("label", (c.name != null && !c.name.isEmpty()) ? c.name : c.cardID);
             item.addProperty("enabled", !screen.forUpgrade || c.canUpgrade());
             items.add(item);
         }
-        return scene(type, items);
+        JsonObject result = scene(type, items);
+        if (result != null) {
+            boolean canCancel = (boolean) read(GridCardSelectScreen.class, screen, "canCancel");
+            result.addProperty("can_cancel", canCancel);
+        }
+        return result;
     }
 
     private static JsonObject campfire(RestRoom room) throws ReflectiveOperationException {
@@ -732,7 +796,7 @@ final class Choices {
         }
         List<StoreRelic> relics = read(ShopScreen.class, shop, "relics");
         for (StoreRelic item : relics) {
-            if (item.relic != null) {
+            if (item != null && !item.isPurchased && item.relic != null) {
                 product(options, "relic", item.relic.name, item.relic.relicId, item.price, true);
             }
         }
@@ -742,7 +806,7 @@ final class Choices {
         }
         List<StorePotion> potions = read(ShopScreen.class, shop, "potions");
         for (StorePotion item : potions) {
-            if (item.potion != null) {
+            if (item != null && !item.isPurchased && item.potion != null) {
                 product(options, "potion", item.potion.name, item.potion.ID, item.price,
                         canTake && !AbstractDungeon.player.hasRelic("Sozu"));
             }

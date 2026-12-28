@@ -7,7 +7,7 @@ CHARACTER_NAMES = {
     "DEFECT": "故障机器人",
     "WATCHER": "观者",
 }
-SUPPORTED_ACTS = frozenset({1, 2, 3})
+SUPPORTED_ACTS = frozenset({1, 2, 3, 4})
 SUPPORTED_SCENES = frozenset(
     {
         "combat",
@@ -37,7 +37,7 @@ def check_combat(character: str, act: int, unsupported_cls):
         supported = "、".join(CHARACTER_NAMES.get(c, c) for c in sorted(SUPPORTED_CHARACTERS))
         raise unsupported_cls(f"当前仅支持{supported} · 收到 {character}")
     if act not in SUPPORTED_ACTS:
-        raise unsupported_cls(f"当前支持第 1～3 章，暂不支持第 {act} 章")
+        raise unsupported_cls(f"当前支持第 1～4 章，暂不支持第 {act} 章")
 
 
 def check_scene(character: str, act: int, scene: str, unsupported_cls):
@@ -45,7 +45,7 @@ def check_scene(character: str, act: int, scene: str, unsupported_cls):
         supported = "、".join(CHARACTER_NAMES.get(c, c) for c in sorted(SUPPORTED_CHARACTERS))
         raise unsupported_cls(f"当前仅支持{supported} · 收到 {character}")
     if act not in SUPPORTED_ACTS:
-        raise unsupported_cls(f"当前支持第 1～3 章，暂不支持第 {act} 章")
+        raise unsupported_cls(f"当前支持第 1～4 章，暂不支持第 {act} 章")
     if scene not in SUPPORTED_SCENES:
         raise unsupported_cls(f"暂未支持场景 · {scene}")
 
@@ -58,6 +58,7 @@ def capability_manifest() -> dict:
         "goals": sorted(GOALS),
         "read_only_default": True,
         "execution_hotkeys": {
+            "cycle_strategy": "F6",
             "dry_run": "F7",
             "toggle_hud": "F8",
             "single_step": "F9",

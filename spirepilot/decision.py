@@ -239,7 +239,7 @@ def _combat_decision(
             # Known deterministic first step before draw/info wait is executable;
             # empty END_TURN while opaque/conditional options remain is not auto-executable.
             executable = matched and first is not None
-        elif first is None and result.conditional and not o.won:
+        elif first is None and result.conditional and o.lethal and not o.won:
             cov = "partial"
             executable = False
         else:

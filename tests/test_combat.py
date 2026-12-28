@@ -84,13 +84,13 @@ def test_stop_when_unplayable_and_mark_limited(sample):
 @pytest.mark.parametrize(
     "change",
     [
-        lambda s: s.update(act=4),
+        lambda s: s.update(act=5),
         lambda s: s.update(character="UNKNOWN_MOD_CHAR"),
         lambda s: s["hand"][0].update(id="UnknownModCard"),
         lambda s: s["relics"][0].update(id="Runic Dome"),
         lambda s: s["enemies"][0].update(powers={"UnknownEnemyPower": 3}),
         lambda s: s["enemies"][0].update(intent="UNKNOWN"),
-        lambda s: s["enemies"][0].update(id="CorruptHeart"),
+        lambda s: s["enemies"][0].update(id="UnknownModBoss"),
         lambda s: s["player"].update(powers={"No Block": 1}),
         lambda s: s["player"].pop("energy"),
         lambda s: s["player"].update(energy=True),

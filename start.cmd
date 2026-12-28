@@ -1,8 +1,8 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-if exist "dist\v0.3.1\SpirePilot\SpirePilot.exe" (
-    start "" "dist\v0.3.1\SpirePilot\SpirePilot.exe" %*
+if exist "dist\v1.2.0\SpirePilot\SpirePilot.exe" (
+    start "" "dist\v1.2.0\SpirePilot\SpirePilot.exe" %*
     exit /b 0
 )
 if not exist ".venv\Scripts\python.exe" (

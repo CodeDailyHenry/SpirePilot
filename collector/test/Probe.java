@@ -28,6 +28,8 @@ public final class Probe {
             {"shop.ShopScreen", "relics", "potions"},
             {"monsters.AbstractMonster", "isMultiDmg", "intentMultiAmt"},
             {"powers.CombustPower", "hpLoss"},
+            {"powers.PanachePower", "damage"},
+            {"powers.TheBombPower", "damage"},
             {"events.AbstractEvent", "screenNum"},
             {"events.exordium.GoldenWing", "screen"},
             {"events.exordium.GoldenIdolEvent", "screenNum"},

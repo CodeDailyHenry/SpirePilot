@@ -101,7 +101,7 @@ final class AutoDriver {
 
     void toggleFullRun(long nowMs, int currentAct, boolean isDryRun) {
         if (enabled && fullRunMode) {
-            stop("玩家手动关闭 F11 整章自动流程", "human_takeover");
+            stop("玩家手动关闭 F11 自动爬塔", "human_takeover");
             return;
         }
         if (isDryRun) {
@@ -315,8 +315,40 @@ final class AutoDriver {
         if ("done".equals(outcome)) {
             lastStepMs = nowMs;
             lastProgressMs = nowMs;
+            waitingVersionChange = false;
+            observedBusyAfterSubmit = false;
         } else if ("unsupported".equals(outcome)) {
-            stop("遇到未计划的选牌窗口，已交还控制权", "unsupported");
+            stop("遇到无法处理的手牌选择窗口，已交还控制权", "unsupported");
+        }
+    }
+
+    void stepCombatGrid(ActionExecutor executor, BridgeClient bridge, String run, int version, long nowMs) {
+        if (!enabled) return;
+        if (checkTimeout(nowMs)) return;
+        if (lastStepMs > 0L && nowMs - lastStepMs < stepDelayMs) return;
+        String outcome = executor.stepCombatGridSelect(bridge, run, version, fullRunMode ? "f11" : "f10");
+        if ("done".equals(outcome)) {
+            lastStepMs = nowMs;
+            lastProgressMs = nowMs;
+            waitingVersionChange = false;
+            observedBusyAfterSubmit = false;
+        } else if ("unsupported".equals(outcome)) {
+            stop("遇到无法处理的战斗选牌窗口，已交还控制权", "unsupported");
+        }
+    }
+
+    void stepCombatCardReward(ActionExecutor executor, BridgeClient bridge, String run, int version, long nowMs) {
+        if (!enabled) return;
+        if (checkTimeout(nowMs)) return;
+        if (lastStepMs > 0L && nowMs - lastStepMs < stepDelayMs) return;
+        String outcome = executor.stepCombatCardReward(bridge, run, version, fullRunMode ? "f11" : "f10");
+        if ("done".equals(outcome)) {
+            lastStepMs = nowMs;
+            lastProgressMs = nowMs;
+            waitingVersionChange = false;
+            observedBusyAfterSubmit = false;
+        } else if ("unsupported".equals(outcome)) {
+            stop("遇到无法处理的战斗发现窗口，已交还控制权", "unsupported");
         }
     }
 
@@ -327,6 +359,21 @@ final class AutoDriver {
         if (executor.stepGridConfirm(bridge, run, version, "f11")) {
             lastStepMs = nowMs;
             lastProgressMs = nowMs;
+            waitingVersionChange = false;
+            observedBusyAfterSubmit = false;
+        }
+    }
+
+    void stepFallbackNonCombatGrid(ActionExecutor executor, BridgeClient bridge, String run, int version, long nowMs) {
+        if (!isFullRunMode()) return;
+        if (checkTimeout(nowMs)) return;
+        if (lastStepMs > 0L && nowMs - lastStepMs < stepDelayMs) return;
+        String outcome = executor.stepFallbackNonCombatGrid(bridge, run, version, "f11");
+        if ("done".equals(outcome)) {
+            lastStepMs = nowMs;
+            lastProgressMs = nowMs;
+            waitingVersionChange = false;
+            observedBusyAfterSubmit = false;
         }
     }
 }

@@ -1,0 +1,37 @@
+{
+  "run": "example-act4-heart",
+  "character": "IRONCLAD",
+  "act": 4,
+  "floor": 56,
+  "turn": 2,
+  "ascension": 20,
+  "player": {
+    "hp": 48,
+    "max_hp": 80,
+    "energy": 3,
+    "block": 0,
+    "powers": {"Strength": 2}
+  },
+  "relics": [{"id": "Burning Blood", "counter": -1}],
+  "draw_count": 10,
+  "discard_count": 5,
+  "hand": [
+    {"id": "Dark Shackles", "upgrades": 0, "cost": 0},
+    {"id": "Defend_R", "upgrades": 1, "cost": 1},
+    {"id": "Strike_R", "upgrades": 0, "cost": 1}
+  ],
+  "enemies": [
+    {
+      "id": "CorruptHeart",
+      "name": "腐化之心",
+      "hp": 620,
+      "max_hp": 800,
+      "block": 0,
+      "intent": "ATTACK",
+      "damage": 2,
+      "hits": 15,
+      "attack_base": 2,
+      "powers": {"Invincible": 200, "BeatOfDeath": 2}
+    }
+  ]
+}

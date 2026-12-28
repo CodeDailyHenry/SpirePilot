@@ -5,7 +5,7 @@ try {
     $version = & .\.venv\Scripts\python.exe -c "import spirepilot; print(spirepilot.__version__)"
     if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid desktop version" }
     $destination = Join-Path $PSScriptRoot "dist\v$version"
-    & .\.venv\Scripts\python.exe -m PyInstaller --windowed --onedir --name SpirePilot --specpath build `
+    & .\.venv\Scripts\python.exe -m PyInstaller -y --windowed --onedir --name SpirePilot --specpath build `
         --distpath $destination `
         --add-data "$PSScriptRoot\spirepilot\cards.json;spirepilot" `
         --add-data "$PSScriptRoot\spirepilot\style.qss;spirepilot" `

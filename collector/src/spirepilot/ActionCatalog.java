@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.megacrit.cardcrawl.cards.AbstractCard;
 import com.megacrit.cardcrawl.characters.AbstractPlayer;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
+import com.megacrit.cardcrawl.events.AbstractImageEvent;
 import com.megacrit.cardcrawl.events.RoomEventDialog;
 import com.megacrit.cardcrawl.map.MapRoomNode;
 import com.megacrit.cardcrawl.monsters.AbstractMonster;
@@ -125,7 +126,9 @@ final class ActionCatalog {
                     }
                 }
                 if (!found) return false;
-                int actualCost = card.freeToPlayOnce ? 0 : card.costForTurn;
+                int actualCost = (card.cost == -1 || card.cost == -2)
+                        ? card.cost
+                        : (card.freeToPlayOnce ? 0 : card.costForTurn);
                 if (actualCost != expectedCost) return false;
                 if (monster != null) {
                     if (AbstractDungeon.getMonsters() == null
@@ -231,8 +234,11 @@ final class ActionCatalog {
 
         for (int i = 0; i < player.hand.group.size(); i++) {
             AbstractCard card = player.hand.group.get(i);
+            if (card == null || card.cardID == null || card.cardID.isEmpty()) continue;
             int slot = i + 1;
-            int cost = card.freeToPlayOnce ? 0 : card.costForTurn;
+            int cost = (card.cost == -1 || card.cost == -2)
+                    ? card.cost
+                    : (card.freeToPlayOnce ? 0 : card.costForTurn);
             String uuid = card.uuid.toString();
             boolean targeted = card.target == AbstractCard.CardTarget.ENEMY
                     || card.target == AbstractCard.CardTarget.SELF_AND_ENEMY;
@@ -410,7 +416,7 @@ final class ActionCatalog {
                     list.add(choiceProto("campfire", null, null, null, null, null, opt, null, null));
                 }
             } else if (("neow".equals(scene) || "event".equals(scene)) && room != null && room.event != null) {
-                List<LargeDialogOptionButton> btns = (room.event instanceof NeowEvent)
+                List<LargeDialogOptionButton> btns = (!(room.event instanceof AbstractImageEvent))
                         ? RoomEventDialog.optionList : room.event.imageEventText.optionList;
                 if (btns != null) {
                     for (LargeDialogOptionButton b : btns) {
@@ -428,13 +434,13 @@ final class ActionCatalog {
                 }
                 List<StoreRelic> relics = Choices.read(ShopScreen.class, shop, "relics");
                 for (StoreRelic sr : relics) {
-                    if (sr.relic != null && sr.price >= 0) {
+                    if (sr != null && !sr.isPurchased && sr.relic != null && sr.price >= 0) {
                         list.add(choiceProto("shop_relic", null, null, sr, null, null, null, null, null));
                     }
                 }
                 List<StorePotion> potions = Choices.read(ShopScreen.class, shop, "potions");
                 for (StorePotion sp : potions) {
-                    if (sp.potion != null && sp.price >= 0) {
+                    if (sp != null && !sp.isPurchased && sp.potion != null && sp.price >= 0) {
                         list.add(choiceProto("shop_potion", null, null, null, sp, null, null, null, null));
                     }
                 }
@@ -447,6 +453,8 @@ final class ActionCatalog {
                     && AbstractDungeon.gridSelectScreen.targetGroup != null) {
                 GridCardSelectScreen scr = AbstractDungeon.gridSelectScreen;
                 for (AbstractCard c : scr.targetGroup.group) {
+                    if (c == null || c.cardID == null || c.cardID.isEmpty()) continue;
+                    if (scr.selectedCards.contains(c)) continue;
                     list.add(choiceProto("grid_card", c, null, null, null, null, null, null, null));
                 }
             }

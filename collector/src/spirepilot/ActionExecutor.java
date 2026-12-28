@@ -15,6 +15,7 @@ import com.megacrit.cardcrawl.relics.AbstractRelic;
 import com.megacrit.cardcrawl.rewards.RewardItem;
 import com.megacrit.cardcrawl.rooms.EventRoom;
 import com.megacrit.cardcrawl.rooms.MonsterRoomBoss;
+import com.megacrit.cardcrawl.rooms.RestRoom;
 import com.megacrit.cardcrawl.screens.CardRewardScreen;
 import com.megacrit.cardcrawl.screens.select.BossRelicSelectScreen;
 import com.megacrit.cardcrawl.screens.select.GridCardSelectScreen;
@@ -23,8 +24,11 @@ import com.megacrit.cardcrawl.shop.ShopScreen;
 import com.megacrit.cardcrawl.ui.buttons.ProceedButton;
 import com.megacrit.cardcrawl.ui.buttons.SingingBowlButton;
 import com.megacrit.cardcrawl.ui.buttons.SkipCardButton;
+import com.megacrit.cardcrawl.ui.panels.EnergyPanel;
+import com.megacrit.cardcrawl.vfx.cardManip.ExhaustCardEffect;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Locale;
 
 /**
  * Single-step verified game action executor (F9 / F10 / F11 / dry-run).
@@ -73,7 +77,6 @@ final class ActionExecutor {
     private Method cardTakeRewardMethod;
     private Method shopPurchaseCardMethod;
     private Method shopPurchasePurgeMethod;
-    private Method bossObtainMethod;
     private Method bossSkipMethod;
 
     boolean isDryRun() {
@@ -273,6 +276,9 @@ final class ActionExecutor {
             }
             manager.cardQueue.add(new CardQueueItem(b.card, b.monster));
         } else if ("USE_POTION".equals(b.kind)) {
+            if (b.monster != null && player.hasPower("Surrounded")) {
+                player.flipHorizontal = b.monster.drawX < player.drawX;
+            }
             CardCrawlGame.metricData.potions_floor_usage.add(AbstractDungeon.floorNum);
             b.potion.use(b.monster);
             for (AbstractRelic relic : player.relics) {
@@ -374,16 +380,15 @@ final class ActionExecutor {
             SingingBowlButton bowl = Choices.read(CardRewardScreen.class, AbstractDungeon.cardRewardScreen, "bowlButton");
             if (bowl != null && !bowl.isHidden()) {
                 bowl.onClick();
+                AbstractDungeon.cardRewardScreen.closeFromBowlButton();
+                AbstractDungeon.closeCurrentScreen();
+                bowl.hide();
                 return true;
             }
             return false;
         }
         if ("boss_relic".equals(sub) && b.bossRelic != null && AbstractDungeon.bossRelicScreen != null) {
-            if (bossObtainMethod == null) {
-                bossObtainMethod = BossRelicSelectScreen.class.getDeclaredMethod("relicObtainLogic", AbstractRelic.class);
-                bossObtainMethod.setAccessible(true);
-            }
-            bossObtainMethod.invoke(AbstractDungeon.bossRelicScreen, b.bossRelic);
+            b.bossRelic.bossObtainLogic();
             return true;
         }
         if ("boss_skip".equals(sub) && AbstractDungeon.bossRelicScreen != null) {
@@ -399,6 +404,7 @@ final class ActionExecutor {
             return true;
         }
         if ("open_shop".equals(sub) && AbstractDungeon.shopScreen != null) {
+            Choices.markShopVisited();
             AbstractDungeon.shopScreen.open();
             return true;
         }
@@ -407,6 +413,12 @@ final class ActionExecutor {
         }
         if ("campfire".equals(sub) && b.campfireOption != null) {
             b.campfireOption.useOption();
+            if (AbstractDungeon.getCurrRoom() instanceof RestRoom) {
+                RestRoom rest = (RestRoom) AbstractDungeon.getCurrRoom();
+                if (rest.campfireUI != null) {
+                    rest.campfireUI.somethingSelected = true;
+                }
+            }
             return true;
         }
         if ("dialog".equals(sub) && b.dialogButton != null) {
@@ -439,6 +451,7 @@ final class ActionExecutor {
         }
         if ("shop_leave".equals(sub) && AbstractDungeon.overlayMenu != null
                 && AbstractDungeon.overlayMenu.cancelButton != null) {
+            Choices.markShopVisited();
             AbstractDungeon.overlayMenu.cancelButton.hb.clicked = true;
             return true;
         }
@@ -467,12 +480,28 @@ final class ActionExecutor {
             mapNodeSoundMethod.setAccessible(true);
         }
         mapNodeSoundMethod.invoke(node);
+        // Consume a Winged Boots charge when flying to a non-connected next-row node.
+        MapRoomNode cur = AbstractDungeon.currMapNode;
+        if (AbstractDungeon.firstRoomChosen && cur != null && !cur.isConnectedTo(node)
+                && AbstractDungeon.player != null && AbstractDungeon.player.hasRelic("WingedGreaves")) {
+            AbstractRelic wings = AbstractDungeon.player.getRelic("WingedGreaves");
+            if (wings != null && wings.counter > 0) {
+                wings.counter--;
+                if (wings.counter <= 0) {
+                    wings.setCounter(-2);
+                }
+            }
+        }
         AbstractDungeon.dungeonMapScreen.clicked = false;
         AbstractDungeon.dungeonMapScreen.clickTimer = 0f;
+        AbstractDungeon.dungeonMapScreen.dismissable = true;
+        if (!AbstractDungeon.firstRoomChosen) {
+            AbstractDungeon.firstRoomChosen = true;
+        }
         if (node.room instanceof EventRoom) {
             CardCrawlGame.mysteryMachine++;
         }
-        mapAnimWaitField.setFloat(node, 0.12f);
+        mapAnimWaitField.setFloat(node, 0.25f);
         return true;
     }
 
@@ -592,9 +621,24 @@ final class ActionExecutor {
         if (dryRun) return "unsupported";
         HandCardSelectScreen screen = AbstractDungeon.handCardSelectScreen;
         AbstractPlayer player = AbstractDungeon.player;
-        if (screen == null || player == null) return "unsupported";
+        if (screen == null || player == null || player.hand == null) return "unsupported";
 
-        if (screen.selectedCards.size() >= screen.numCardsToSelect) {
+        boolean anyNum = false;
+        boolean forUpgrade = false;
+        boolean forTransform = false;
+        try {
+            anyNum = (boolean) Choices.read(HandCardSelectScreen.class, screen, "anyNumber");
+            forUpgrade = (boolean) Choices.read(HandCardSelectScreen.class, screen, "forUpgrade");
+            forTransform = (boolean) Choices.read(HandCardSelectScreen.class, screen, "forTransform");
+        } catch (ReflectiveOperationException ignored) {
+            // Use defaults.
+        }
+        int needed = Math.max(0, screen.numCardsToSelect);
+        boolean optionalPick = anyNum || screen.canPickZero;
+        boolean canConfirmNow = screen.selectedCards.size() >= needed
+                || (optionalPick && screen.button != null && !screen.button.isDisabled);
+
+        if (screen.selectedCards.size() >= needed && needed > 0) {
             if (screen.button != null && !screen.button.isDisabled && screen.button.hb != null) {
                 screen.button.hb.clicked = true;
                 clearPlannedHandChoice();
@@ -608,18 +652,37 @@ final class ActionExecutor {
             return "waiting";
         }
 
-        if (screen.numCardsToSelect != 1 || plannedHandCard == null
-                || System.currentTimeMillis() > plannedHandExpiryMs) {
-            return "unsupported";
-        }
         AbstractCard matched = null;
-        for (AbstractCard c : player.hand.group) {
-            if (c == plannedHandCard && plannedHandUuid.equals(c.uuid.toString())) {
-                matched = c;
-                break;
+        if (screen.numCardsToSelect == 1 && plannedHandCard != null
+                && System.currentTimeMillis() <= plannedHandExpiryMs) {
+            for (AbstractCard c : player.hand.group) {
+                if (c == plannedHandCard && plannedHandUuid.equals(c.uuid.toString())) {
+                    matched = c;
+                    break;
+                }
             }
         }
-        if (matched == null) return "unsupported";
+        if (matched == null) {
+            String reasonLower = screen.selectionReason == null
+                    ? "" : screen.selectionReason.toLowerCase(Locale.ROOT);
+            boolean positivePick = forUpgrade
+                    || (!forTransform && isPositiveSelectionHint(reasonLower));
+            boolean isDiscardHint = reasonLower.contains("弃") || reasonLower.contains("discard");
+            matched = pickBestHandSelectCard(player, positivePick, isDiscardHint, optionalPick);
+        }
+        if (matched == null) {
+            if (canConfirmNow && screen.button != null && screen.button.hb != null) {
+                screen.button.hb.clicked = true;
+                clearPlannedHandChoice();
+                DebugLog.log("HAND_SELECT confirm-optional actor=" + actor + " v=" + version);
+                if (bridge != null) {
+                    bridge.reportAction(run, version, pendingDecisionId, pendingStrategyRev,
+                            "hand-select-confirm", actor, "submitted", null, "确认战斗选牌");
+                }
+                return "done";
+            }
+            return "waiting";
+        }
 
         try {
             if (handSelectMethod == null) {
@@ -628,11 +691,281 @@ final class ActionExecutor {
             }
             screen.hoveredCard = matched;
             handSelectMethod.invoke(screen);
+            lastNotice = "自动选择手牌: " + matched.name;
             DebugLog.log("HAND_SELECT picked=" + matched.name + " actor=" + actor);
             return "done";
         } catch (ReflectiveOperationException | RuntimeException err) {
+            DebugLog.log("HAND_SELECT error=" + err);
             return "unsupported";
         }
+    }
+
+    String stepCombatGridSelect(BridgeClient bridge, String run, int version, String actor) {
+        if (dryRun) return "unsupported";
+        GridCardSelectScreen scr = AbstractDungeon.gridSelectScreen;
+        if (scr == null || scr.targetGroup == null) return "waiting";
+        if (scr.confirmScreenUp || scr.isJustForConfirming) {
+            if (scr.confirmButton != null && !scr.confirmButton.isDisabled && scr.confirmButton.hb != null) {
+                scr.confirmButton.hb.clicked = true;
+                lastNotice = "确认战斗选牌";
+                DebugLog.log("COMBAT_GRID confirm actor=" + actor + " v=" + version);
+                return "done";
+            }
+            return "waiting";
+        }
+        try {
+            int numCards = Math.max(1, (int) Choices.read(GridCardSelectScreen.class, scr, "numCards"));
+            String tip = Choices.read(GridCardSelectScreen.class, scr, "tipMsg");
+            String tipLower = tip == null ? "" : tip.toLowerCase(Locale.ROOT);
+            boolean discardMode = scr.anyNumber || scr.forClarity
+                    || tipLower.contains("弃") || tipLower.contains("discard");
+            if (scr.anyNumber) {
+                // Scry / optional discard: pick clear junk cards, then confirm.
+                for (AbstractCard c : scr.targetGroup.group) {
+                    if (c == null || scr.selectedCards.contains(c)) continue;
+                    if (isJunkForScry(c)) {
+                        scr.selectedCards.add(c);
+                    }
+                }
+                if (scr.confirmButton != null && !scr.confirmButton.isDisabled && scr.confirmButton.hb != null) {
+                    scr.confirmButton.hb.clicked = true;
+                } else {
+                    if (AbstractDungeon.overlayMenu != null && AbstractDungeon.overlayMenu.cancelButton != null) {
+                        AbstractDungeon.overlayMenu.cancelButton.hide();
+                    }
+                    scr.confirmScreenUp = false;
+                    AbstractDungeon.closeCurrentScreen();
+                }
+                lastNotice = "自动预见/选牌完成 (" + scr.selectedCards.size() + " 张)";
+                DebugLog.log("COMBAT_GRID anyNumber picked=" + scr.selectedCards.size() + " actor=" + actor);
+                if (bridge != null) {
+                    bridge.reportAction(run, version, pendingDecisionId, pendingStrategyRev,
+                            "combat-grid-any", actor, "submitted", null, lastNotice);
+                }
+                return "done";
+            }
+            int targetCount = Math.min(numCards, scr.targetGroup.group.size());
+            if (targetCount <= 0) {
+                AbstractDungeon.closeCurrentScreen();
+                return "done";
+            }
+            int energy = EnergyPanel.totalCount;
+            while (scr.selectedCards.size() < targetCount) {
+                AbstractCard best = null;
+                int bestScore = Integer.MIN_VALUE;
+                for (AbstractCard c : scr.targetGroup.group) {
+                    if (c == null || scr.selectedCards.contains(c)) continue;
+                    int score = discardMode
+                            ? -scoreCombatPickCard(c, energy)
+                            : scoreCombatPickCard(c, energy);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = c;
+                    }
+                }
+                if (best == null) break;
+                scr.selectedCards.add(best);
+                lastNotice = "自动从牌堆选牌: " + best.name;
+                DebugLog.log("COMBAT_GRID picked=" + best.name + " score=" + bestScore + " actor=" + actor);
+            }
+            if (AbstractDungeon.overlayMenu != null && AbstractDungeon.overlayMenu.cancelButton != null) {
+                AbstractDungeon.overlayMenu.cancelButton.hide();
+            }
+            scr.confirmScreenUp = false;
+            AbstractDungeon.closeCurrentScreen();
+            if (bridge != null) {
+                bridge.reportAction(run, version, pendingDecisionId, pendingStrategyRev,
+                        "combat-grid-pick", actor, "submitted", null, lastNotice);
+            }
+            return "done";
+        } catch (ReflectiveOperationException | RuntimeException err) {
+            DebugLog.log("COMBAT_GRID error=" + err);
+            return "unsupported";
+        }
+    }
+
+    String stepCombatCardReward(BridgeClient bridge, String run, int version, String actor) {
+        if (dryRun) return "unsupported";
+        CardRewardScreen scr = AbstractDungeon.cardRewardScreen;
+        if (scr == null || scr.rewardGroup == null || scr.rewardGroup.isEmpty()) return "waiting";
+        try {
+            boolean codex = (boolean) Choices.read(CardRewardScreen.class, scr, "codex");
+            boolean discovery = (boolean) Choices.read(CardRewardScreen.class, scr, "discovery");
+            boolean chooseOne = (boolean) Choices.read(CardRewardScreen.class, scr, "chooseOne");
+            int energy = EnergyPanel.totalCount;
+            AbstractCard best = null;
+            int bestScore = Integer.MIN_VALUE;
+            for (AbstractCard c : scr.rewardGroup) {
+                if (c == null) continue;
+                int score = scoreCombatPickCard(c, energy);
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = c;
+                }
+            }
+            if (best == null) return "waiting";
+            SkipCardButton skip = Choices.read(CardRewardScreen.class, scr, "skipButton");
+            if (skip != null) skip.hide();
+            SingingBowlButton bowl = Choices.read(CardRewardScreen.class, scr, "bowlButton");
+            if (bowl != null) bowl.hide();
+            if (codex) {
+                scr.codexCard = best;
+            } else if (discovery) {
+                scr.discoveryCard = best;
+            } else if (chooseOne) {
+                best.onChoseThisOption();
+                AbstractDungeon.effectList.add(new ExhaustCardEffect(best));
+            } else {
+                if (cardAcquireMethod == null) {
+                    cardAcquireMethod = CardRewardScreen.class.getDeclaredMethod("acquireCard", AbstractCard.class);
+                    cardAcquireMethod.setAccessible(true);
+                }
+                cardAcquireMethod.invoke(scr, best);
+            }
+            if (cardTakeRewardMethod == null) {
+                cardTakeRewardMethod = CardRewardScreen.class.getDeclaredMethod("takeReward");
+                cardTakeRewardMethod.setAccessible(true);
+            }
+            cardTakeRewardMethod.invoke(scr);
+            AbstractDungeon.closeCurrentScreen();
+            lastNotice = "自动选择发现牌: " + best.name;
+            DebugLog.log("COMBAT_DISCOVERY picked=" + best.name
+                    + " mode=" + (codex ? "codex" : discovery ? "discovery" : chooseOne ? "chooseOne" : "reward")
+                    + " actor=" + actor);
+            if (bridge != null) {
+                bridge.reportAction(run, version, pendingDecisionId, pendingStrategyRev,
+                        "combat-card-reward", actor, "submitted", null, lastNotice);
+            }
+            return "done";
+        } catch (ReflectiveOperationException | RuntimeException err) {
+            DebugLog.log("COMBAT_DISCOVERY error=" + err);
+            return "unsupported";
+        }
+    }
+
+    String stepFallbackNonCombatGrid(BridgeClient bridge, String run, int version, String actor) {
+        if (dryRun) return "unsupported";
+        GridCardSelectScreen scr = AbstractDungeon.gridSelectScreen;
+        if (scr == null || scr.targetGroup == null || scr.targetGroup.group.isEmpty()) return "waiting";
+        if (scr.confirmScreenUp || scr.isJustForConfirming) {
+            return stepGridConfirm(bridge, run, version, actor) ? "done" : "waiting";
+        }
+        try {
+            int numCards = Math.max(1, (int) Choices.read(GridCardSelectScreen.class, scr, "numCards"));
+            String tip = Choices.read(GridCardSelectScreen.class, scr, "tipMsg");
+            String tipLower = tip == null ? "" : tip.toLowerCase(Locale.ROOT);
+            boolean sacrificeMode = tipLower.contains("献祭") || tipLower.contains("交出")
+                    || tipLower.contains("移除") || tipLower.contains("offer")
+                    || tipLower.contains("give") || tipLower.contains("purge");
+            int targetCount = Math.min(numCards, scr.targetGroup.group.size());
+            while (scr.selectedCards.size() < targetCount) {
+                AbstractCard best = null;
+                int bestScore = Integer.MIN_VALUE;
+                for (AbstractCard c : scr.targetGroup.group) {
+                    if (c == null || scr.selectedCards.contains(c)) continue;
+                    int val = scoreCombatPickCard(c, 3);
+                    int score = sacrificeMode ? -val : val;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = c;
+                    }
+                }
+                if (best == null) break;
+                scr.selectedCards.add(best);
+                lastNotice = "自动选择牌组目标: " + best.name;
+                DebugLog.log("FALLBACK_GRID picked=" + best.name + " sacrifice=" + sacrificeMode + " actor=" + actor);
+            }
+            if (AbstractDungeon.overlayMenu != null && AbstractDungeon.overlayMenu.cancelButton != null) {
+                AbstractDungeon.overlayMenu.cancelButton.hide();
+            }
+            scr.confirmScreenUp = false;
+            AbstractDungeon.closeCurrentScreen();
+            if (bridge != null) {
+                bridge.reportAction(run, version, pendingDecisionId, pendingStrategyRev,
+                        "noncombat-grid-fallback", actor, "submitted", null, lastNotice);
+            }
+            return "done";
+        } catch (ReflectiveOperationException | RuntimeException err) {
+            DebugLog.log("FALLBACK_GRID error=" + err);
+            return "unsupported";
+        }
+    }
+
+    private static boolean isPositiveSelectionHint(String reasonLower) {
+        return reasonLower.contains("升级") || reasonLower.contains("强化")
+                || reasonLower.contains("复制") || reasonLower.contains("保留")
+                || reasonLower.contains("抽牌堆") || reasonLower.contains("牌堆顶")
+                || reasonLower.contains("upgrade") || reasonLower.contains("copy")
+                || reasonLower.contains("retain") || reasonLower.contains("top of")
+                || reasonLower.contains("put on top") || reasonLower.contains("duplicate");
+    }
+
+    private static boolean isJunkForScry(AbstractCard c) {
+        if (c == null) return false;
+        if (c.type == AbstractCard.CardType.CURSE || c.type == AbstractCard.CardType.STATUS) return true;
+        if (c.cardID != null && (c.cardID.startsWith("Strike_") || c.cardID.startsWith("Defend_"))
+                && c.timesUpgraded == 0) {
+            return true;
+        }
+        return false;
+    }
+
+    private static AbstractCard pickBestHandSelectCard(AbstractPlayer player, boolean positivePick,
+                                                       boolean isDiscardHint, boolean optionalPick) {
+        AbstractCard best = null;
+        int bestScore = Integer.MIN_VALUE;
+        int energy = EnergyPanel.totalCount;
+        for (AbstractCard c : player.hand.group) {
+            if (c == null) continue;
+            int val = scoreCombatPickCard(c, energy);
+            int score;
+            if (positivePick) {
+                score = val + (c.canUpgrade() ? 12 : 0);
+            } else {
+                score = -val;
+                if (isDiscardHint && ("Reflex".equals(c.cardID) || "Tactician".equals(c.cardID))) {
+                    score += 120;
+                }
+                if (optionalPick && val > 25) {
+                    continue; // Don't discard/exhaust good playable cards when selection is optional.
+                }
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = c;
+            }
+        }
+        return best;
+    }
+
+    private static int scoreCombatPickCard(AbstractCard c, int energy) {
+        if (c == null) return -1000;
+        if (c.type == AbstractCard.CardType.CURSE) return -100;
+        if (c.type == AbstractCard.CardType.STATUS) {
+            return "Slimed".equals(c.cardID) ? -60 : -90;
+        }
+        int score = 30;
+        if (c.rarity == AbstractCard.CardRarity.RARE) score += 28;
+        else if (c.rarity == AbstractCard.CardRarity.UNCOMMON) score += 16;
+        else if (c.rarity == AbstractCard.CardRarity.COMMON) score += 6;
+        else if (c.rarity == AbstractCard.CardRarity.BASIC) score -= 12;
+        if (c.type == AbstractCard.CardType.POWER) score += 18;
+        if (c.timesUpgraded > 0) score += 10;
+        if (c.cardID != null && (c.cardID.startsWith("Strike_") || c.cardID.startsWith("Defend_"))) {
+            score -= 18;
+        }
+        int cost = c.freeToPlayOnce ? 0 : c.costForTurn;
+        if (cost >= 0 && cost <= energy) {
+            score += 24;
+            if (cost == 0) score += 8;
+        } else if (cost == -1 && energy > 0) {
+            score += 18;
+        } else if (cost > energy) {
+            score -= 10;
+        }
+        if (c.baseDamage > 0) score += Math.min(20, c.baseDamage / 2);
+        if (c.baseBlock > 0) score += Math.min(18, c.baseBlock / 2);
+        return score;
     }
 
     private void capturePlannedHandChoice(AbstractPlayer player, AbstractCard playedCard, JsonObject topRanked) {

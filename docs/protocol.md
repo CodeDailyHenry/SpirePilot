@@ -42,6 +42,8 @@ Java 在 BaseMod 的 PostUpdate 回调中读取可见战斗对象和选择界面
 | `state.frost_channeled`、`state.lightning_channeled` | 故障机器人 | 本场战斗已生成的冰霜球/闪电球总数（供暴雪、雷霆打击计算，与卡牌提示数值一致） |
 | `state.stance`、`state.mantra_gained`、`state.last_card_type` | 观者 | 当前姿态（`Neutral`/`Calm`/`Wrath`/`Divinity`）、本场累计获得真言层数（供光辉计算）、上一张打出的卡牌类型（供追击/粉碎关节/腰带抽打/圣洁判定） |
 | `hand[].base_magic` | 观者 | 灭除之刃（`Expunger`）当前 X 段数 |
+| `player.panache_damage` | 全角色（v0.6.0） | 神气制胜（`PanachePower`）当前累计触发伤害值（缺省按 10 计） |
+| `player.the_bombs` | 全角色（v0.6.0） | 炸弹（`TheBombPower`）倒计时列表 `[{turns, damage}]`；同时兼容原版动态后缀 ID `TheBomb0`、`TheBomb1` 等 |
 
 手牌 `base_damage` 对暴走包含当前累计成长。腐化下技能费用的游戏标记 `-9` 视为 0 费。旋风斩的 `-1` 表示 X 费。
 
@@ -50,7 +52,7 @@ Java 在 BaseMod 的 PostUpdate 回调中读取可见战斗对象和选择界面
 此类快照中 `player` 包含 `hp`、`max_hp` 和 `gold`，`deck` 记录主牌组中每张牌的 ID、类型、名称、升级次数和能否升级。鲸鱼开局允许第 0 层。
 
 - `neow`、`card_reward`、`shop`、`campfire`、`event`、`upgrade`、`remove`、`transform` 通过 `options` 传递有序候选，含 `kind`、`label` 和 `enabled`。鲸鱼奖励另有 `drawback`，商品含 `price`。见 [neow.json](../examples/neow.json)。
-- `map` 中 `starts` 为下一行可达列号。`nodes` 每项有 `x`、`y`、`kind`、`next`，最后一项只列出下一行的目标列，终点为空数组。坐标从零开始。见 [map.json](../examples/map.json)。
+- `map` 中 `starts` 为下一行可达列号（持有剩余次数的羽翼之靴时另附可选 `flight_starts` 标记需消耗飞行次数的列号）。`nodes` 每项有 `x`、`y`、`kind`、`next`，最后一项只列出下一行的目标列，终点为空数组。坐标从零开始。见 [map.json](../examples/map.json)。
 - 非战斗推荐保存为 `Advice`，包含场景、候选、说明和从零开始的推荐索引 `pick`。无可靠排序时索引为空。地图候选另含文字路线和列号。界面显示的编号从 1 开始。
 
 ## 失效与恢复

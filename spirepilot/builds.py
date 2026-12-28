@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
+from .colorless import RULES as COLORLESS_RULES
 from .defect import RULES as DEFECT_RULES
 from .ironclad import RULES as IRONCLAD_RULES
 from .model import CARDS, _number, _text
@@ -125,12 +126,21 @@ def focuses_for(character: str) -> dict[str, str]:
 
 
 def rules_for(character: str) -> dict:
-    return CHARACTER_RULES.get(character, IRONCLAD_RULES)
+    return {**COLORLESS_RULES, **CHARACTER_RULES.get(character, IRONCLAD_RULES)}
 
 
 def roles_of(cid, level, character="IRONCLAD"):
     rules = rules_for(character)
     roles = set(rules[cid].roles.split())
+    if level and cid in {"Blind", "Trip"}:
+        roles.add("area")
+    if level and cid in {
+        "Discovery",
+        "Secret Technique",
+        "Secret Weapon",
+        "Thinking Ahead",
+    }:
+        roles.discard("once")
     if character == "IRONCLAD":
         if level and cid == "Limit Break":
             roles.discard("once")
@@ -167,8 +177,10 @@ class Plan:
             character, CHARACTER_FOCUSES["IRONCLAD"]
         )
         self.deck = deck
+        self.relics = relics
         self.hp = hp
         self.ratio = ratio
+        self.power_cards = sum(1 for c in deck if c.get("type") == "POWER")
         # If an external strategy focus belongs to another character, fall back to auto safely.
         if strategy.focus and strategy.focus not in self.allowed_focuses:
             self.strategy = Strategy("auto", None)
@@ -366,44 +378,51 @@ class Plan:
                 return 20, f"弃牌可触发{self.components('disc_payoff')}。"
             return 0, ""
         if self.character == "DEFECT":
-            if "focus_src" in roles and (n["frost_src"] or n["light_src"]):
-                return 28, f"集中与栏位直接放大{self.components('frost_src', 'light_src')}收益。"
+            if "focus_src" in roles and (n["frost_src"] >= 1 or n["light_src"] >= 2):
+                return 24, f"集中与栏位直接放大{self.components('frost_src', 'light_src')}收益。"
             if "frost_payoff" in roles:
                 if n["frost_src"] or n["focus_src"]:
-                    return 26, f"配合{self.components('frost_src', 'focus_src')}扩大冰霜/黑暗收益。"
-                return -10, "缺少足够冰霜球或集中支撑，单拿偏慢。"
+                    return 24, f"配合{self.components('frost_src', 'focus_src')}扩大冰霜/黑暗收益。"
+                return -12, "缺少足够冰霜球或集中支撑，单拿偏慢。"
             if "frost_src" in roles and n["focus_src"]:
-                return 24, f"配合{self.components('focus_src')}构筑极稳防线。"
-            if "power_payoff" in roles and (n["focus_src"] or n["light_src"] or n["power_payoff"]):
-                return 24, f"与{self.components('focus_src', 'light_src', 'power_payoff')}形成能力联动。"
+                return 22, f"配合{self.components('focus_src')}构筑极稳防线。"
+            if "power_payoff" in roles:
+                if self.power_cards >= 2 or "Mummified Hand" in self.relics:
+                    return 22, f"牌组已有 {self.power_cards} 张能力牌，可稳定触发能力联动。"
+                if self.power_cards == 0:
+                    return -10, "牌组尚无能力牌支撑，单拿难以发挥。"
+                return 0, ""
             if "light_payoff" in roles:
-                if n["light_src"] >= 2:
-                    return 28, f"配合{self.components('light_src')}放大雷球输出。"
-                return -10, "闪电球来源不足，暂时难发挥。"
+                if n["light_src"] >= 3:
+                    return 24, f"配合{self.components('light_src')}放大雷球输出。"
+                return -12, "闪电球来源不足，暂时难发挥。"
             if "claw_payoff" in roles:
                 if n["zero_atk"] >= 2:
-                    return 30, f"配合{self.components('zero_atk')}高频打零费循环。"
-                return -10, "零费牌密度不足，单拿收益有限。"
+                    return 26, f"配合{self.components('zero_atk')}高频打零费循环。"
+                return -12, "零费牌密度不足，单拿收益有限。"
             if "zero_atk" in roles and n["claw_payoff"]:
-                return 24, f"零费牌可直接被{self.components('claw_payoff')}回收或强化。"
+                return 22, f"零费牌可直接被{self.components('claw_payoff')}回收或强化。"
             return 0, ""
         if self.character == "WATCHER":
-            if "stance_payoff" in roles and (n["wrath_src"] or n["calm_src"]):
-                return 26, f"配合{self.components('wrath_src', 'calm_src')}频繁切换姿态获益。"
+            extra_stance = max(0, n["wrath_src"] - 1) + max(0, n["calm_src"] - 1)
+            if "stance_payoff" in roles:
+                if extra_stance >= 1 or ({"VioletLotus", "TeardropLocket"} & self.relics):
+                    return 22, f"配合{self.components('wrath_src', 'calm_src')}频繁切换姿态获益。"
+                return 0, ""
             if roles & {"wrath_src", "calm_src"} and n["stance_payoff"]:
-                return 24, f"低费切姿态直接触发{self.components('stance_payoff')}。"
+                return 20, f"低费切姿态直接触发{self.components('stance_payoff')}。"
             if "mantra_payoff" in roles:
                 if n["mantra_src"]:
-                    return 28, f"配合{self.components('mantra_src')}放大真言与神格收益。"
-                return -8, "缺少持续真言源，爆发依赖单卡。"
+                    return 24, f"配合{self.components('mantra_src')}放大真言与神格收益。"
+                return -10, "缺少持续真言源，爆发依赖单卡。"
             if "mantra_src" in roles and (n["mantra_src"] or n["mantra_payoff"]):
-                return 22, f"与{self.components('mantra_src', 'mantra_payoff')}加速进入神格。"
+                return 20, f"与{self.components('mantra_src', 'mantra_payoff')}加速进入神格。"
             if "retain_payoff" in roles:
                 if n["retain_card"] or n["scry_src"]:
-                    return 26, f"配合{self.components('retain_card', 'scry_src')}发挥保留与预见联动。"
-                return -10, "保留或预见组件不足，单拿收益有限。"
+                    return 22, f"配合{self.components('retain_card', 'scry_src')}发挥保留与预见联动。"
+                return -12, "保留或预见组件不足，单拿收益有限。"
             if roles & {"retain_card", "scry_src"} and n["retain_payoff"]:
-                return 20, f"可直接触发{self.components('retain_payoff')}。"
+                return 18, f"可直接触发{self.components('retain_payoff')}。"
             return 0, ""
 
         # Ironclad synergy rules
@@ -475,9 +494,13 @@ class Plan:
                 {"area": 21, "attack": 12, "draw": 15, "defense": 14}[r] for r in needed
             )
             reason += "补足" + "、".join(self.gaps[r] for r in needed) + "。"
-        elif not matches and not link and roles & {"attack", "defense", "draw", "area"}:
-            score -= 16
-            reason += "同类功能已足，继续拿可能稀释核心。"
+        elif not matches and not link:
+            if roles & {"attack", "defense", "draw", "area"}:
+                score -= 16
+                reason += "同类功能已足，继续拿可能稀释核心。"
+            elif self.focus and len(self.deck) >= 16:
+                score -= 10
+                reason += "与当前核心缺少配合，继续拿会稀释抽牌。"
         if self.strategy.mode == "lock" and not matches:
             char_themes = [THEMES[f] for f in self.allowed_focuses]
             foreign = any(roles & theme for theme in char_themes)
@@ -496,11 +519,24 @@ class Plan:
         return score, reason
 
     def skip(self):
+        deck_size = len(self.deck)
+        soft_cap = 14 if self.character == "WATCHER" else 16
+        over = max(0, deck_size - soft_cap)
+        if self.character == "WATCHER":
+            bloat = min(22, over * 2)
+        else:
+            bloat = min(18, (over * 3) // 2)
+        if self.gaps:
+            bloat //= 2
         if self.focus:
-            return 53, "保持牌组精简，避免稀释" + "、".join(
+            base = 53 + bloat
+            prefix = f"牌组已有 {deck_size} 张，" if bloat >= 4 else ""
+            return base, prefix + "保持牌组精简，避免稀释" + "、".join(
                 FOCUSES[f] for f in self.focus
             ) + "方向的关键牌。"
-        return 50, "保持牌组精简，但会放弃本次补强机会。"
+        base = 50 + bloat
+        prefix = f"牌组已有 {deck_size} 张，" if bloat >= 4 else ""
+        return base, prefix + "保持牌组精简，但会放弃本次补强机会。"
 
     def target(self, kind, card):
         cid, level = card["id"], card["upgrades"]

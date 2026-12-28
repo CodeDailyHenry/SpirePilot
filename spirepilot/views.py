@@ -379,13 +379,15 @@ def stats(layout, raw):
         orb_items = [
             f"{orb_zh.get(o['id'], o['id'])}({o['evoke']}/{o['passive']})"
             for o in raw.get("orbs", [])
-            if o.get("id") != "Empty"
+            if isinstance(o, dict) and o.get("id") not in (None, "", "Empty")
         ]
         slots = raw.get("orb_slots", len(orb_items))
         orb_text = "  ·  ".join(orb_items) if orb_items else "空"
         layout.addWidget(label(f"充能球 ({len(orb_items)}/{slots})   {orb_text}", "blue", True))
     potions = [
-        item for item in raw.get("potions", []) if item.get("id") != "Potion Slot"
+        item
+        for item in raw.get("potions", [])
+        if isinstance(item, dict) and item.get("id") not in (None, "", "Potion Slot")
     ]
     if potions:
         items = [
@@ -490,6 +492,10 @@ def board(layout, raw, result):
                 ("Time Warp", "时间扭曲"),
                 ("Curiosity", "好奇"),
                 ("Thorns", "荆棘"),
+                ("Stasis", "滞留"),
+                ("Invincible", "无敌上限"),
+                ("BeatOfDeath", "死亡律动"),
+                ("BackAttack", "背击"),
             )
             if key in powers
         ]

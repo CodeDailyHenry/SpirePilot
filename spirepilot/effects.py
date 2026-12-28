@@ -128,6 +128,17 @@ HIGH_VALUE_CARDS = {
     "ThirdEye",
     "WheelKick",
     "Ragnarok",
+    # Colorless
+    "Apotheosis",
+    "Ghostly",
+    "Dark Shackles",
+    "HandOfGreed",
+    "Master of Strategy",
+    "Panacea",
+    "PanicButton",
+    "RitualDagger",
+    "Secret Technique",
+    "Secret Weapon",
 }
 DRAW_FOLLOWUPS = {
     "Pommel Strike",
@@ -164,6 +175,15 @@ DRAW_FOLLOWUPS = {
     "Scrawl",
     "WheelKick",
     "Insight",
+    "Deep Breath",
+    "Finesse",
+    "Flash of Steel",
+    "Impatience",
+    "Master of Strategy",
+    "Secret Technique",
+    "Secret Weapon",
+    "Thinking Ahead",
+    "Violence",
 }
 
 
@@ -286,6 +306,9 @@ class Resolution:
         self.last_card_type = state.last_card_type
         self.vaulted = state.vaulted
         self.turn_ended = state.turn_ended
+        self.escaped = state.escaped
+        self.panache_damage = state.panache_damage
+        self.the_bombs = list(state.the_bombs)
         self.pending = list(state.pending)
         self.opaque = state.opaque
         self.info_draws = state.info_draws
@@ -360,6 +383,9 @@ class Resolution:
             last_card_type=self.last_card_type,
             vaulted=self.vaulted,
             turn_ended=self.turn_ended,
+            escaped=self.escaped,
+            panache_damage=self.panache_damage,
+            the_bombs=tuple(self.the_bombs),
         )
 
     def wait(self, why, *, opaque=False):
@@ -527,8 +553,11 @@ class Resolution:
             return
         if end_of_turn:
             self.setup += amount * 8
+        elif self.suppress_info:
+            self.setup += amount * 8
         else:
-            self.wait(f"闪电充能球随机目标 {amount} 伤害", opaque=True)
+            self.info_bonus += amount * 14
+            self.wait(f"闪电充能球随机目标 {amount} 伤害", opaque=False)
 
     def _trigger_orb_passive(self, idx: int, *, end_of_turn: bool = False):
         if idx >= len(self.orbs):
@@ -641,8 +670,8 @@ class Resolution:
         self.trace.append(f"失去 {amount} 生命")
         self._on_hp_lost(amount, from_card=True)
 
-    def take_damage(self, amount, label=""):
-        """Blockable damage during the turn (e.g. Guardian Sharp Hide)."""
+    def take_damage(self, amount, label="", *, thorns=True):
+        """Blockable damage during the turn (e.g. Beat of Death, Sharp Hide, Thorns)."""
         if amount <= 0:
             return
         absorbed = min(self.block, amount)
@@ -651,7 +680,7 @@ class Resolution:
         if unblocked > 0:
             if self.buffs.get("IntangiblePlayer", 0) > 0:
                 unblocked = min(unblocked, 1)
-            if self.has_relic("Torii") and 2 <= unblocked <= 5:
+            if not thorns and self.has_relic("Torii") and 2 <= unblocked <= 5:
                 unblocked = 1
             if self.has_relic("TungstenRod"):
                 unblocked = max(0, unblocked - 1)
@@ -724,12 +753,40 @@ class Resolution:
         )
         self.trace.append(f"{e.name} 触发模式转换，取消攻击并获得 20 格挡")
 
+    def _face_target_if_surrounded(self, target):
+        """Targeting a BackAttack enemy while Surrounded turns the player to face it."""
+        if (
+            target is None
+            or "Surrounded" not in self.buffs
+            or not self.enemies[target].hp
+            or not self.enemies[target].back_attack
+        ):
+            return
+        living = self.living()
+        if len(living) < 2:
+            return
+        self.enemies[target] = replace(self.enemies[target], back_attack=False)
+        for j in living:
+            if j != target:
+                self.enemies[j] = replace(self.enemies[j], back_attack=True)
+        for j in living:
+            self.refresh_intent(j)
+        self.trace.append(f"转身面向 {self.enemies[target].name}，解除其后方攻击加成")
+
     def _on_enemy_killed(self, i, e):
         if e.unawakened:
             # Awakened One phase 1 transitions to phase 2 instead of ending combat.
             self.setup += 300
             self.trace.append(f"{e.name} 一阶段击败，即将觉醒进入二阶段")
             return
+        # Spire Shield / Spire Spear death clears Surrounded and BackAttack on the survivor.
+        if "Surrounded" in self.buffs and len(self.living()) <= 1:
+            self.buffs.pop("Surrounded", None)
+            for j in self.living():
+                if self.enemies[j].back_attack:
+                    self.enemies[j] = replace(self.enemies[j], back_attack=False)
+                    self.refresh_intent(j)
+            self.trace.append("夹击与后方攻击已解除")
         if self.has_relic("Gremlin Horn") and self.living():
             self.trace.append("地精之角触发")
             self.gain_energy(1)
@@ -748,15 +805,20 @@ class Resolution:
                     self.deal(j, boom, normal=False)
 
     def lose_enemy_hp(self, i, amount, label=""):
-        """Direct HP loss bypassing Block (Poison tick, Choked)."""
+        """Direct HP loss bypassing Block (Poison tick, Choked, Mark)."""
         e = self.enemies[i]
         if not e.hp or amount <= 0:
             return 0
         if e.intangible > 0 and amount > 1:
             amount = 1
+        if e.invincible is not None:
+            amount = min(amount, e.invincible)
         lost = min(e.hp, amount)
         new_hp = e.hp - lost
-        self.enemies[i] = replace(e, hp=new_hp)
+        new_inv = (
+            max(0, e.invincible - lost) if e.invincible is not None else None
+        )
+        self.enemies[i] = replace(e, hp=new_hp, invincible=new_inv)
         if label:
             self.trace.append(f"{e.name} {label}失去 {lost} 生命")
         if new_hp == 0:
@@ -775,6 +837,10 @@ class Resolution:
             return
         self.enemies[i] = replace(e, poison=e.poison + amount)
         self.trace.append(f"{e.name} 中毒 +{amount}")
+        if self.buffs.get("Sadistic", 0) > 0:
+            sad = self.buffs["Sadistic"]
+            self.deal(i, sad, normal=False)
+            self.trace.append(f"残虐天性 {sad} 伤害")
 
     def discard_card(self, card, *, from_hand=True):
         if from_hand and card in self.hand:
@@ -820,10 +886,15 @@ class Resolution:
         unblocked = max(0, amount - e.block)
         if normal and 1 <= unblocked <= 4 and self.has_relic("Boot"):
             unblocked = 5
+        if e.invincible is not None:
+            unblocked = min(unblocked, e.invincible)
         lost = min(e.hp, unblocked)
         new_hp = e.hp - lost
         new_block = max(0, e.block - amount)
-        updated = replace(e, hp=new_hp, block=new_block)
+        new_inv = (
+            max(0, e.invincible - lost) if e.invincible is not None else None
+        )
+        updated = replace(e, hp=new_hp, block=new_block, invincible=new_inv)
         self.enemies[i] = updated
         if normal:
             self.damage += amount
@@ -994,6 +1065,7 @@ class Resolution:
             self.has_relic("Odd Mushroom"),
             self.has_relic("Paper Crane"),
             self.stance == "Wrath",
+            e.back_attack,
         )
         self.enemies[i] = replace(e, incoming=hit * e.hits)
 
@@ -1044,6 +1116,10 @@ class Resolution:
             self.enemies[i] = replace(e, block_return=e.block_return + amount)
         elif kind == "mark":
             self.enemies[i] = replace(e, mark=e.mark + amount)
+        if self.buffs.get("Sadistic", 0) > 0 and self.enemies[i].hp > 0:
+            sad = self.buffs["Sadistic"]
+            self.deal(i, sad, normal=False)
+            self.trace.append(f"残虐天性 {sad} 伤害")
 
     def add_card(self, card):
         if "MasterRealityPower" in self.buffs and card.upgrades == 0:
@@ -1101,6 +1177,16 @@ class Resolution:
                 self.trace.append(f"将{target.name}置顶并变为零费")
             else:
                 self.trace.append("没有其他手牌可部署")
+        elif kind == "forethought":
+            if self.hand:
+                target = chosen or self.hand[0]
+                self.hand.remove(target)
+                if self.draw_count is not None:
+                    self.draw_count += 1
+                self.setup += 12 + 18 * max(0, target.cost)
+                self.trace.append(f"将{target.name}置于抽牌堆底并变为零费")
+            else:
+                self.trace.append("没有其他手牌可预谋")
         elif kind == "nightmare":
             if self.hand:
                 target = chosen or self.hand[0]
@@ -1240,6 +1326,11 @@ class Resolution:
             base += self.mantra_gained
         elif rule.get("expunger"):
             hits = max(1, card.magic)
+        elif rule.get("mind_blast"):
+            if self.draw_count is not None:
+                base = self.draw_count
+            else:
+                base = card.base_damage
         if rule.get("strip_block") and targets:
             for i in targets:
                 if self.enemies[i].block > 0:
@@ -1322,6 +1413,12 @@ class Resolution:
                     grow = rule["ritual_dagger"][level]
                     self.setup += 45 + grow * 20
                     self.trace.append(f"仪式匕首斩杀，本局永久伤害 +{grow}")
+        if "hand_of_greed" in rule and targets:
+            for i in targets:
+                if not self.enemies[i].hp:
+                    gold_gain = rule["hand_of_greed"][level]
+                    self.setup += 50 + gold_gain * 2
+                    self.trace.append(f"贪婪之手斩杀，获得 {gold_gain} 金币")
         if card.id == "Unload":
             non_attacks = [c for c in self.hand if c.kind != "attack"]
             if non_attacks:
@@ -1428,11 +1525,34 @@ class Resolution:
                     self.trace.append("时间扭曲达 12 张，立即强制结束回合且时间吞噬者力量 +2")
                 else:
                     self.enemies[i] = replace(e, time_warp=nxt)
+        # Panache triggers AoE damage every 5 cards played in a turn (excluding playing Panache itself).
+        if (
+            self.buffs.get("Panache", 0) > 0
+            and self.panache_damage > 0
+            and card.id != "Panache"
+            and self.living()
+        ):
+            rem_panache = self.buffs["Panache"] - 1
+            if rem_panache <= 0:
+                self.buffs["Panache"] = 5
+                dmg = self.panache_damage
+                for i in list(self.living()):
+                    self.deal(i, dmg, normal=False)
+                self.trace.append(f"神气制胜触发全体 {dmg} 伤害")
+            else:
+                self.buffs["Panache"] = rem_panache
         # Guardian Sharp Hide deals blockable Thorns damage on Attack cards.
         if card.kind == "attack" and sharp_hide_total > 0 and self.hp > 0:
-            self.take_damage(sharp_hide_total, "尖刺外壳")
+            self.take_damage(sharp_hide_total, "尖刺外壳", thorns=True)
             if self.hp <= 0:
                 return
+        # Corrupt Heart Beat of Death deals blockable Thorns damage after every card played.
+        for i in list(self.living()):
+            e = self.enemies[i]
+            if e.beat_of_death > 0 and self.hp > 0:
+                self.take_damage(e.beat_of_death, f"{e.name} 死亡律动", thorns=True)
+                if self.hp <= 0:
+                    return
         # Counter-triggered relics on card play.
         if card.kind == "attack":
             if self.buffs.get("Pen Nib", 0) > 0:
@@ -1520,6 +1640,107 @@ class Resolution:
                 self.info_bonus += 52
             else:
                 self.trace.append("没有高费手牌可被疯狂减费")
+        if rule.get("apotheosis"):
+            names = []
+            for i, c in enumerate(self.hand):
+                if c.kind in {"other", "status"} or (
+                    c.level and c.id != "Searing Blow"
+                ):
+                    continue
+                new_cost = max(0, c.cost - 1) if c.rule.get("cheaper") else c.cost
+                self.hand[i] = replace(c, cost=new_cost, upgrades=c.upgrades + 1)
+                self.setup += _upgrade_value(c)
+                names.append(c.name)
+            self.setup += 140
+            self.trace.append(
+                "神化升级全牌组"
+                + ("（含手牌：" + "、".join(names) + "）" if names else "")
+            )
+        if rule.get("enlightenment"):
+            changed = 0
+            for i, c in enumerate(self.hand):
+                if c.cost > 1:
+                    self.hand[i] = replace(c, cost=1)
+                    changed += 1
+            if level:
+                self.setup += 45 + changed * 18
+                self.trace.append(f"开悟+将 {changed} 张手牌本战费用降至 1")
+            else:
+                self.trace.append(f"开悟将 {changed} 张手牌本回合费用降至 1")
+        if "deep_breath" in rule:
+            if self.discard_count:
+                if self.draw_count is not None:
+                    self.draw_count += self.discard_count
+                self.discard_count = 0
+                self.trace.append("弃牌堆洗入抽牌堆")
+            self.draw(rule["deep_breath"][level])
+        if rule.get("discover_any") and not self.suppress_info:
+            self.wait("发现三选一本回合零费牌")
+            self.info_bonus += 88 + 6 * min(self.energy, 4)
+        if "impatience" in rule:
+            if not any(c.kind == "attack" for c in self.hand):
+                self.draw(rule["impatience"][level])
+            else:
+                self.trace.append("手牌中有攻击牌，急躁未抽牌")
+        if "jack_of_all_trades" in rule and not self.suppress_info:
+            n = rule["jack_of_all_trades"][level]
+            self.wait(f"手牌加入 {n} 张随机无色牌")
+            self.info_bonus += 42 * n
+        if "shuffle_zero_cards" in rule:
+            kind_lbl = "技能" if rule["shuffle_zero_cards"][0] == "skill" else "攻击"
+            n = rule["shuffle_zero_cards"][1 + level]
+            if self.draw_count is not None:
+                self.draw_count += n
+            self.setup += n * 24
+            self.trace.append(f"抽牌堆加入 {n} 张零费随机{kind_lbl}牌")
+        if "panache" in rule:
+            amt = rule["panache"][level]
+            if "Panache" not in self.buffs:
+                self.buffs["Panache"] = 5
+            self.panache_damage += amt
+            self.trace.append(f"神气制胜每 5 牌全体 {self.panache_damage} 伤害")
+        if "the_bomb" in rule:
+            dmg = rule["the_bomb"][level]
+            self.the_bombs.append((3, dmg))
+            self.setup += dmg * 3
+            self.trace.append(f"3 回合后全体造成 {dmg} 伤害")
+        if "purity" in rule:
+            max_n = rule["purity"][level]
+            if not self.hand:
+                self.trace.append("没有其他手牌可净化")
+            elif len(self.hand) == 1:
+                only = self.hand[0]
+                if _exhaust_value(only) > 0:
+                    self.hand.remove(only)
+                    self.trace.append(f"净化消耗{only.name}")
+                    self.exhaust(only, from_hand=True)
+                else:
+                    self.trace.append("净化保留当前手牌")
+            elif not self.suppress_info:
+                trash = sum(1 for c in self.hand if _exhaust_value(c) > 0)
+                self.wait(f"选择最多 {max_n} 张手牌消耗")
+                self.info_bonus += 22 + min(trash, max_n) * 28
+        if "secret_fetch" in rule:
+            label = "技能" if rule["secret_fetch"] == "skill" else "攻击"
+            if self.draw_count == 0:
+                self.trace.append(f"抽牌堆为空，无法检索{label}牌")
+            elif not self.suppress_info:
+                self.wait(f"从抽牌堆检索 1 张{label}牌")
+                self.info_bonus += 92 + 12 * min(self.energy, 4)
+        if rule.get("transmutation"):
+            eff = paid + (2 if self.has_relic("Chemical X") else 0)
+            if eff > 0 and not self.suppress_info:
+                self.wait(f"手牌加入 {eff} 张零费随机无色牌")
+                self.info_bonus += eff * (54 if level else 42)
+            elif eff <= 0:
+                self.trace.append("转化次数为 0")
+        if "violence" in rule:
+            n = rule["violence"][level]
+            if self.draw_count == 0:
+                self.trace.append("抽牌堆为空，暴力无攻击牌可抽")
+            elif not self.suppress_info:
+                self.wait(f"从抽牌堆随机抽 {n} 张攻击牌")
+                self.info_bonus += n * 34 + 10 * min(self.energy, 4)
         if "setup" in rule:
             self.setup += rule["setup"][level]
             self.trace.append(f"{card.name}获得长线收益")
@@ -1568,6 +1789,16 @@ class Resolution:
                 self.exhaust_group(block=value)
             else:
                 self.gain_block(value)
+        if "panic_button" in rule:
+            turns = rule["panic_button"]
+            if self.buffs.get("Artifact", 0) > 0:
+                self._consume_player_artifact("无法获得格挡")
+            else:
+                self.buffs["NoBlockPower"] = (
+                    self.buffs.get("NoBlockPower", 0) + turns
+                )
+                self.setup -= 38
+                self.trace.append(f"接下来 {turns} 回合无法从卡牌获得格挡")
         if "next_energy_blue" in rule:
             ne = rule["next_energy_blue"]
             self.buffs["EnergizedBlue"] = self.buffs.get("EnergizedBlue", 0) + ne
@@ -1961,7 +2192,7 @@ class Resolution:
         if cid == "Battle Trance":
             self.buffs["No Draw"] = 1
             self.trace.append("本回合不能再抽牌")
-        if cid == "Warcry" and self.hand:
+        if (cid == "Warcry" or rule.get("thinking_ahead")) and self.hand:
             if not self.suppress_info:
                 self.wait("将一张手牌放回牌堆顶")
                 if self.info_draws > 0:
@@ -2027,6 +2258,7 @@ class Resolution:
         self.hand.remove(card)
         if self.cards_played is not None:
             self.cards_played += 1
+        self._face_target_if_surrounded(target)
         # Pain triggers for each copy currently in hand when another card is played.
         pains = sum(1 for c in self.hand if c.id == "Pain")
         for _ in range(pains):
@@ -2122,6 +2354,7 @@ class Resolution:
         rule = POTIONS[potion.id]
         self.potions.remove(potion)
         self.potion_cost += retention_cost(potion.id, self.state.enemies)
+        self._face_target_if_surrounded(target)
         potency = max(0, potion.potency)
         kind = rule.kind
         targets = [target] if target is not None else self.living()
@@ -2241,6 +2474,41 @@ class Resolution:
             if not self.suppress_info:
                 self.wait("选择进入平静或愤怒姿态")
                 self.info_bonus += 105
+        elif kind == "ritual":
+            self.buffs["Ritual"] = self.buffs.get("Ritual", 0) + potency
+            self.trace.append(f"仪式 +{potency}（每回合末力量 +{potency}）")
+        elif kind == "duplication":
+            self.buffs["DuplicationPower"] = (
+                self.buffs.get("DuplicationPower", 0) + potency
+            )
+            self.trace.append(f"接下来 {potency} 张牌打出两次")
+        elif kind == "distilled_chaos":
+            if self.draw_count == self.discard_count == 0:
+                self.trace.append("抽牌堆与弃牌堆均为空，无牌可打出")
+            elif not self.suppress_info:
+                self.wait(f"自动打出抽牌堆顶 {potency} 张牌")
+                self.info_bonus += 65 * min(potency, 4)
+        elif kind == "elixir":
+            if not self.hand:
+                self.trace.append("手牌为空，无需消耗")
+            elif not self.suppress_info:
+                trash = sum(1 for c in self.hand if _exhaust_value(c) > 0)
+                self.wait("选择任意张手牌消耗")
+                self.info_bonus += 24 + trash * 28
+        elif kind == "entropic":
+            if not self.suppress_info:
+                self.wait("填满所有空药水栏位为随机药水")
+                self.info_bonus += 160
+        elif kind == "liquid_memories":
+            if self.discard_count == 0:
+                self.trace.append("弃牌堆为空，无法取回")
+            elif not self.suppress_info:
+                self.wait(f"从弃牌堆取回 {potency} 张零费牌")
+                self.info_bonus += 110 * min(potency, 2)
+        elif kind == "smoke_bomb":
+            self.escaped = True
+            self.turn_ended = True
+            self.trace.append("使用烟雾弹脱离本场战斗")
         self.resolve_block_triggers()
         if not self.living() and self.hp > 0:
             self.pending.clear()
@@ -2250,7 +2518,7 @@ class Resolution:
         return self.freeze()
 
     def end_turn(self):
-        if self.hp <= 0 or not self.living():
+        if self.hp <= 0 or not self.living() or self.escaped:
             return 0
         # Orichalcum fires before Metallicize, Plated Armor, and Frost Orbs if current block is 0.
         if self.block == 0 and self.has_relic("Orichalcum"):
@@ -2267,6 +2535,16 @@ class Resolution:
             omega = self.buffs["OmegaPower"]
             for i in list(self.living()):
                 self.deal(i, omega, normal=False)
+        if self.the_bombs:
+            remaining_bombs = []
+            for turns, dmg in self.the_bombs:
+                if turns <= 1:
+                    for i in list(self.living()):
+                        self.deal(i, dmg, normal=False)
+                    self.trace.append(f"炸弹爆炸造成全体 {dmg} 伤害")
+                else:
+                    remaining_bombs.append((turns - 1, dmg))
+            self.the_bombs = remaining_bombs
         # Defect End-of-Turn Orb Passives (Gold-Plated Cables triggers rightmost orb twice).
         if self.orbs:
             if self.has_relic("Cables"):
@@ -2319,6 +2597,10 @@ class Resolution:
         self.resolve_block_triggers()
         if not self.living():
             return 0
+        # At the start of the enemy turn (priority 99, after Poison ticks), Invincible resets.
+        for i in list(self.living()):
+            if self.enemies[i].invincible is not None:
+                self.enemies[i] = replace(self.enemies[i], invincible=None)
         incoming = burn
         retaliation = self.buffs.get("Flame Barrier", 0) + self.buffs.get("Thorns", 0)
         rem_block = self.block

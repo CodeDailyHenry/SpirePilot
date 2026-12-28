@@ -39,6 +39,7 @@ final class HudRenderer implements PostRenderSubscriber {
     private volatile boolean dryRunActive = false;
     private volatile boolean combatReady = false;
     private volatile String modeLabel = "只读提示";
+    private volatile String strategyLabel = "智能构筑";
     private float pulseTime = 0f;
     private Field endTurnHbField;
 
@@ -52,6 +53,10 @@ final class HudRenderer implements PostRenderSubscriber {
 
     void setModeLabel(String label) {
         this.modeLabel = label == null ? "只读提示" : label;
+    }
+
+    void setStrategyLabel(String label) {
+        this.strategyLabel = (label == null || label.isEmpty()) ? "智能构筑" : label;
     }
 
     void setDryRun(boolean active) {
@@ -185,7 +190,7 @@ final class HudRenderer implements PostRenderSubscriber {
 
     private void renderSidePanel(SpriteBatch sb, JsonObject resp) {
         float s = Settings.scale;
-        float panelW = 370f * s;
+        float panelW = 410f * s;
         float pad = 12f * s;
         float lineH = 23f * s;
         float x = Settings.WIDTH - panelW - 18f * s;
@@ -198,12 +203,13 @@ final class HudRenderer implements PostRenderSubscriber {
                 ? resp.getAsJsonArray("ranked") : new JsonArray();
         int shown = Math.min(3, ranked.size());
         String reason = str(resp, "reason");
-        if (reason.length() > 52) reason = reason.substring(0, 51) + "…";
+        if (reason.length() > 28) reason = reason.substring(0, 27) + "…";
         String notice = noticeText == null ? "" : noticeText;
-        if (notice.length() > 48) notice = notice.substring(0, 47) + "…";
+        if (notice.length() > 26) notice = notice.substring(0, 25) + "…";
 
-        int lines = 2 + (shown > 0 ? shown : 1) + (reason.isEmpty() ? 0 : 1)
-                + (dryRunActive ? 1 : 0) + (notice.isEmpty() ? 0 : 1);
+        boolean noAdvice = "unsupported".equals(status) || "no_advice".equals(status) || shown == 0;
+        int bodyLines = noAdvice ? 1 : (shown + (reason.isEmpty() ? 0 : 1));
+        int lines = 4 + bodyLines + (dryRunActive ? 1 : 0) + (notice.isEmpty() ? 0 : 1);
         float panelH = pad * 2f + lines * lineH + 10f * s;
         float y = topY - panelH;
 
@@ -216,13 +222,16 @@ final class HudRenderer implements PostRenderSubscriber {
         FontHelper.renderFontRightTopAligned(sb, FontHelper.tipBodyFont,
                 coverageText, x + panelW - pad, curY, covColor);
         curY -= lineH;
+        FontHelper.renderFontLeftTopAligned(sb, FontHelper.tipBodyFont,
+                "策略：" + strategyLabel + "（F6 切换）", x + pad, curY, CYAN);
+        curY -= lineH;
         if (dryRunActive) {
             FontHelper.renderFontLeftTopAligned(sb, FontHelper.tipBodyFont,
                     "演练模式已开：仅记录不操作，再按 F7 退出", x + pad, curY, WARN);
             curY -= lineH;
         }
 
-        if ("unsupported".equals(status) || "no_advice".equals(status) || shown == 0) {
+        if (noAdvice) {
             String msg = reason.isEmpty() ? "当前局面暂不支持自动排序" : reason;
             FontHelper.renderFontLeftTopAligned(sb, FontHelper.tipBodyFont,
                     msg, x + pad, curY, WARN);
@@ -242,7 +251,7 @@ final class HudRenderer implements PostRenderSubscriber {
                 String prefix = (i == 0 ? "★1. " : (i + 1) + ". ");
                 String tag = altNoPotion ? " [无药备选]" : "";
                 String text = prefix + step + (detail.isEmpty() ? "" : " · " + detail) + tag;
-                if (text.length() > 46) text = text.substring(0, 45) + "…";
+                if (text.length() > 26) text = text.substring(0, 25) + "…";
                 FontHelper.renderFontLeftTopAligned(sb, FontHelper.tipBodyFont,
                         text, x + pad, curY, i == 0 ? GOLD : SILVER);
                 curY -= lineH;
@@ -260,7 +269,10 @@ final class HudRenderer implements PostRenderSubscriber {
             curY -= lineH;
         }
         FontHelper.renderFontLeftTopAligned(sb, FontHelper.tipBodyFont,
-                "F7 演练 · F8 隐藏 · F9 单步 · F10 战斗 · F11 整章", x + pad, curY, MUTED);
+                "F6 策略 · F7 演练 · F8 隐藏", x + pad, curY, MUTED);
+        curY -= lineH;
+        FontHelper.renderFontLeftTopAligned(sb, FontHelper.tipBodyFont,
+                "F9 单步 · F10 战斗 · F11 爬塔", x + pad, curY, MUTED);
     }
 
     private void renderHiddenBadge(SpriteBatch sb) {
